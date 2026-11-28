@@ -80,3 +80,45 @@ systems with `ctx.addSystem` and subscribes to `ctx.events`. Order is in `src/mo
   roughly 5–10% of population. Realms rise, fragment on bad successions and get absorbed — no eternal
   blobs, no total extinction.
 - Living characters: ~6–15 per realm court (rulers, family, council, commanders); hard global budget ~1500.
+
+## Cross-module protocols
+
+- **New peoples:** `ctx.spawnTribe` (core/game.ts) calls, in order, `culture.createCulture` →
+  `religion.createReligion` → `politics.createRealm` (creates ruler + dynasty through the characters api;
+  realm may be nameless and have `capitalId = -1`) → `society.foundSettlement` (pushes into
+  `realm.settlementIds`, sets `capitalId` if -1, emits `settlementFounded`; politics names the realm then).
+- **Realm identity:** `realm.cultureId` / `realm.religionId` follow the ruler's culture and faith; politics
+  re-syncs them on `rulerChanged` and monthly.
+- **Neighbours:** there is no shared adjacency graph. Two settlements are neighbours within ~14 tiles;
+  two realms are neighbours if any of their settlements are. Cache what you need and refresh yearly.
+- **Money:** society writes `settlement.taxIncome` (gold/month, roughly `pop * 0.01` scaled by prosperity)
+  and pays for structures out of `settlement.wealth`. Politics collects taxIncome into `realm.treasury`
+  monthly and pays army upkeep of 0.03 gold per soldier per month (it reads `world.armies`).
+- **Manpower:** society regenerates `settlement.manpower` toward `manpowerMax` (~8% of pop). Military
+  subtracts what it levies, calls `society.applyPopLoss(home, deaths, 'war')` for soldiers killed, and
+  returns survivors to `manpower` on disband.
+- **Wars:** politics (ruler AI) decides to call `military.declareWar`. Military owns everything after:
+  armies, battles, sieges, occupation, war score, the decision to make peace, and enforcing the outcome in
+  `endWar`: on attacker victory — `conquest` / `claim` / `holy_war` / `divine`: transfer
+  `cb.targetSettlementIds` (plus other attacker-occupied settlements, max 3 total, 5 for holy wars; the
+  whole realm if the defender holds <= 2 settlements) with `politics.transferSettlement`;
+  `subjugation`: `politics.setLiege(defender, attacker)`; `independence`: `setLiege(attacker, null)` for
+  each attacking vassal; `civil_war`: `politics.setRuler(defender, cb.claimantId)`; `revolt`: rebels
+  receive the target settlements (or are appeased); `raid` / `revenge`: gold and prestige only. On
+  defender victory rebels/landless attackers are destroyed via `politics.destroyRealm`. Always: truces in
+  both `politics.relation` records, opinions, `occupiedBy`/`siegedBy` cleared, levies disbanded.
+- **Deaths:** `characters.kill` emits `characterDied`; politics runs succession for rulers, military clears
+  army leadership, religion replaces a dead head of faith.
+- **Realm death:** `politics.destroyRealm` calls `military.removeFromWars` and disbands the realm's armies.
+- **Settlement death:** society emits `settlementDestroyed`; politics re-seats the capital or destroys a
+  landless realm, military drops sieges/targets, religion drops holy sites.
+- **Fire:** anyone ignites a tile by writing `world.fire[i]` (1..255) + `markDirty`. The nature system in
+  worldgen spreads and extinguishes fire and calls `society.damageArea` for burning structures.
+- **Flooded land:** terraforming may turn owned/built tiles into water. Society's monthly sanity pass
+  removes structures/ownership from water tiles and destroys settlements whose centre tile drowned.
+- **Units:** `world.units` entries are simulated and deleted by the module named in `unit.ownerModule`.
+- **Visual feedback:** sim modules emit `effect` events (`ctx.events.emit('effect', {kind, x, y, ...})`)
+  for things worth seeing — battles, foundings, conversions, plagues, disasters. The renderer plays them;
+  in headless runs nobody listens, which is fine.
+- **Structure looks** are derived by the renderer: architecture style from the owning settlement's
+  dominant culture (`culture.archStyle`), tint from the realm colour (temples: the dominant faith colour).
