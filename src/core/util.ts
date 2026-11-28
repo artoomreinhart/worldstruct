@@ -1,7 +1,7 @@
 // Small pure helpers shared by all modules: time, shares, modifiers, realm/character lookups.
 
 import { DAYS_PER_MONTH, DAYS_PER_YEAR, TIER_POP } from './constants';
-import type { Character, Id, Modifier, Realm, Settlement, War, World } from './types';
+import type { Battle, Character, Id, Modifier, Realm, Settlement, War, World } from './types';
 
 export const clamp = (v: number, lo: number, hi: number): number => (v < lo ? lo : v > hi ? hi : v);
 export const lerp = (a: number, b: number, t: number): number => a + (b - a) * t;
@@ -140,6 +140,25 @@ export function activeWars(w: World): War[] {
   const out: War[] = [];
   for (const war of w.wars.values()) if (war.endTick === null) out.push(war);
   return out;
+}
+
+// ---- battles ----
+/** The active (not yet ended) tactical battle whose field contains the tile, or null. */
+export function battleAt(w: World, x: number, y: number): Battle | null {
+  for (const b of w.battles.values()) {
+    if (b.endTick !== null) continue;
+    const dx = b.x - x;
+    const dy = b.y - y;
+    if (dx * dx + dy * dy <= b.radius * b.radius) return b;
+  }
+  return null;
+}
+/** The battle (active or just ended) an army is part of, or null. */
+export function battleOfArmy(w: World, armyId: Id): Battle | null {
+  for (const b of w.battles.values()) {
+    if (b.sides[0].armyIds.includes(armyId) || b.sides[1].armyIds.includes(armyId)) return b;
+  }
+  return null;
 }
 
 // ---- settlements ----

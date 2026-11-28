@@ -1,0 +1,186 @@
+// Combat resolution: contact geometry, melee and missile casualties, morale deltas.
+// Functions here are pure (no rng, no mutation) so they can be tested directly.
+
+import type { Battle, Regiment, World } from '../../core/types';
+import { clamp } from '../../core/util';
+import { depthFor, heightAt, inForest, onRiver, wrapAngle } from './field';
+import { KIND, T } from './stats';
+import type { BattleExt, RegExt } from './types';
+
+export interface Contact {
+  a: Regiment;
+  b: Regiment;
+  gap: number;
+  /** Fraction of a's front covered by b, and of b's front covered by a (0.15..1). */
+  ovA: number;
+  ovB: number;
+}
+
+/** Gap between the footprints of two regiments (negative = overlapping), via separating axes. */
+export function rectGap(a: Regiment, b: Regiment): number {
+  const ca = Math.cos(a.facing);
+  const sa = Math.sin(a.facing);
+  const cb = Math.cos(b.facing);
+  const sb = Math.sin(b.facing);
+  const ha = [depthFor(a.kind, a.men) / 2, a.frontage / 2];
+  const hb = [depthFor(b.kind, b.men) / 2, b.frontage / 2];
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const axes: [number, number][] = [
+    [ca, sa],
+    [-sa, ca],
+    [cb, sb],
+    [-sb, cb],
+  ];
+  let gap = -Infinity;
+  for (const [ux, uy] of axes) {
+    const ea = Math.abs(ca * ux + sa * uy) * ha[0] + Math.abs(-sa * ux + ca * uy) * ha[1];
+    const eb = Math.abs(cb * ux + sb * uy) * hb[0] + Math.abs(-sb * ux + cb * uy) * hb[1];
+    const s = Math.abs(dx * ux + dy * uy) - ea - eb;
+    if (s > gap) gap = s;
+  }
+  return gap;
+}
+
+/** Fraction of `a`'s front that `b` covers. */
+export function frontOverlap(a: Regiment, b: Regiment): number {
+  const ca = Math.cos(a.facing);
+  const sa = Math.sin(a.facing);
+  const cb = Math.cos(b.facing);
+  const sb = Math.sin(b.facing);
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const lat = -dx * sa + dy * ca;
+  const hbx = depthFor(b.kind, b.men) / 2;
+  const hby = b.frontage / 2;
+  // b's extent along a's lateral axis
+  const ux = -sa;
+  const uy = ca;
+  const ext = Math.abs(cb * ux + sb * uy) * hbx + Math.abs(-sb * ux + cb * uy) * hby;
+  const lo = Math.max(-a.frontage / 2, lat - ext);
+  const hi = Math.min(a.frontage / 2, lat + ext);
+  return clamp((hi - lo) / Math.max(0.3, a.frontage), 0.15, 1);
+}
+
+export function contactOf(a: Regiment, b: Regiment): Contact | null {
+  const gap = rectGap(a, b);
+  if (gap > T.CONTACT_GAP) return null;
+  return { a, b, gap, ovA: frontOverlap(a, b), ovB: frontOverlap(b, a) };
+}
+
+/** How `att` stands relative to `tgt`'s facing: 0 front, 1 flank (> ~60 deg off), 2 rear (> ~120 deg). */
+export function bearingClass(att: Regiment, tgt: Regiment): 0 | 1 | 2 {
+  const ang = Math.abs(wrapAngle(Math.atan2(att.y - tgt.y, att.x - tgt.x) - tgt.facing));
+  return ang > 2.1 ? 2 : ang > 1.05 ? 1 : 0;
+}
+
+export const fatigueFactor = (r: Regiment): number => 1 - 0.35 * (r.fatigue / 100);
+export const moraleFactor = (r: Regiment): number => 0.7 + 0.3 * (r.morale / 100);
+
+export interface MeleeCtx {
+  w: World;
+  b: Battle;
+  be: BattleExt;
+  att: Regiment;
+  tgt: Regiment;
+  ea: RegExt;
+  et: RegExt;
+  /** Bearing of the attacker on the target. */
+  cls: 0 | 1 | 2;
+  /** Fraction of the attacker's front engaged. */
+  overlap: number;
+  /** Hostile contacts the attacker splits its men over. */
+  split: number;
+}
+
+/** Terrain and wall multiplier on an attacker's melee. */
+function terrainAttack(c: MeleeCtx): number {
+  const { w, att, tgt, ea, et, be } = c;
+  const ka = KIND[att.kind];
+  let f = 1;
+  const dh = clamp(heightAt(w, att.x, att.y) - heightAt(w, tgt.x, tgt.y), -4, 4);
+  f *= 1 + dh * 0.045;
+  if (ea.chargeLeft > 0 && dh > 0) f *= 1 + dh * 0.06;
+  if (onRiver(w, att.x, att.y)) f *= 0.82;
+  if (ka.mounted && (inForest(w, att.x, att.y) || inForest(w, tgt.x, tgt.y))) f *= 0.6;
+  if (et.wall && !ea.wall) f *= Math.max(0.5, 0.88 - 0.04 * be.fort);
+  else if (ea.wall && !et.wall) f *= 1.08;
+  return f;
+}
+
+/** Expected kills by `att` on a (steady) `tgt` this step. */
+export function meleeKills(c: MeleeCtx): number {
+  const { att, tgt, ea, et, be } = c;
+  const ka = KIND[att.kind];
+  const kt = KIND[tgt.kind];
+  const front = att.frontage * 90;
+  const fighting = Math.min(att.men, front) + 0.25 * Math.max(0, att.men - front);
+  const eng = (fighting * (0.4 + 0.6 * c.overlap)) / Math.max(1, c.split);
+  let atk = ka.atk * ea.q * fatigueFactor(att) * moraleFactor(att) * terrainAttack(c);
+  let def = kt.def * et.q * fatigueFactor(tgt) * (0.85 + 0.15 * (tgt.morale / 100));
+  if (et.wall) def *= 1 + 0.3 * be.fort + 0.15;
+  let mult = 1;
+  // kind match-ups
+  if (ka.mounted && !kt.mounted) {
+    if (att.kind === 'cavalry' && (tgt.kind === 'archers' || tgt.kind === 'skirmishers' || tgt.kind === 'horse_archers')) mult *= 2.0;
+    if (c.cls === 0 && kt.antiCav > 0) def *= 1 + kt.antiCav * 0.9;
+  }
+  if (!ka.mounted && kt.mounted && ka.antiCav > 0) mult *= 1 + ka.antiCav * (c.cls === 0 ? 0.8 : 0.3) * (ea.chargeLeft > 0 || et.chargeLeft > 0 ? 1.25 : 1);
+  if (ea.chargeLeft > 0) mult *= 1 + ka.charge * (ea.chargeLeft / 3);
+  if (c.cls === 1) mult *= T.FLANK_DMG;
+  else if (c.cls === 2) mult *= T.REAR_DMG;
+  const ratio = (2 * atk) / (atk + def);
+  return eng * T.MELEE_BASE * ratio * mult * (be.luck?.[att.side] ?? 1);
+}
+
+/** Kills by `att` on a routing `tgt` it has caught. */
+export function pursuitKills(att: Regiment, ea: RegExt, tgt: Regiment, split: number): number {
+  const ka = KIND[att.kind];
+  const sp = ka.mounted ? 1.7 : att.kind === 'skirmishers' ? 1.0 : 0.65;
+  void tgt;
+  return ((att.men * 0.6) / Math.max(1, split)) * T.PURSUIT_BASE * sp * fatigueFactor(att) * clamp(ea.q, 0.6, 1.6);
+}
+
+export function meleeMoraleHit(cls: 0 | 1 | 2): number {
+  return cls === 2 ? T.REAR_MORALE : cls === 1 ? T.FLANK_MORALE : 0;
+}
+
+export interface MissileCtx {
+  w: World;
+  be: BattleExt;
+  shooter: Regiment;
+  target: Regiment;
+  es: RegExt;
+  et: RegExt;
+  dist: number;
+}
+
+/** Arrows loosed in one volley. */
+export function arrowsIn(shooter: Regiment): number {
+  return shooter.men * 0.9 * (1 - 0.3 * (shooter.fatigue / 100));
+}
+
+export function missileKills(c: MissileCtx): number {
+  const { w, be, shooter, target, es, et, dist } = c;
+  const k = KIND[shooter.kind];
+  const range = effectiveRange(shooter, es, be);
+  const frac = dist / range;
+  const rangeF = frac <= 0.5 ? 1 : 1 - 0.55 * ((frac - 0.5) / 0.5);
+  let cover = 1;
+  if (inForest(w, target.x, target.y)) cover *= 0.5;
+  if (inForest(w, shooter.x, shooter.y)) cover *= 0.8;
+  if (et.wall && !es.wall) cover *= Math.max(0.3, 0.7 - 0.06 * be.fort);
+  let power = k.power;
+  if (es.wall) power *= 1 + 0.18 * be.fort;
+  const dh = clamp(heightAt(w, shooter.x, shooter.y) - heightAt(w, target.x, target.y), -4, 4);
+  const hF = 1 + dh * 0.05;
+  const kt = KIND[target.kind];
+  const moving = target.state === 'charging' ? 0.85 : 1;
+  const hits = arrowsIn(shooter) * T.HIT_BASE * power * Math.pow(es.q, 0.7) * rangeF * cover * kt.armour * hF * moving * (0.8 + 0.2 * (shooter.morale / 100)) * (be.luck?.[shooter.side] ?? 1);
+  return hits * T.LETHAL;
+}
+
+export function effectiveRange(r: Regiment, e: RegExt, be: BattleExt): number {
+  const k = KIND[r.kind];
+  return k.range + (e.wall ? 0.35 * be.fort + 0.5 : 0);
+}

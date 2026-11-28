@@ -16,6 +16,7 @@ let game: Game;
 let renderer: RendererApi | null = null;
 let ui: UiHandle | null = null;
 let speed = 1;
+let watchTps: number | null = null;
 let tickDebt = 0;
 let fps = 60;
 let tps = 0;
@@ -34,6 +35,11 @@ const app: App = {
     speed = Math.max(0, Math.min(SPEEDS.length - 1, i | 0));
     tickDebt = 0;
   },
+  setWatchSpeed(tps) {
+    watchTps = tps !== null && tps > 0 ? tps : null;
+    tickDebt = 0;
+  },
+  getWatchSpeed: () => watchTps,
   newGame(opts) {
     start(newGame(opts, SIM_MODULES));
   },
@@ -61,6 +67,7 @@ function start(next: Game): void {
   uiRoot.replaceChildren();
   game = next;
   tickDebt = 0;
+  watchTps = null;
   renderer = createRenderer(game.ctx);
   game.ctx.renderer = renderer;
   renderer.mount(viewport);
@@ -84,7 +91,8 @@ function frame(now: number): void {
   fps += (1 / Math.max(dt, 1e-4) - fps) * 0.05;
 
   // Run as many sim ticks as the speed asks for, within a time budget so rendering never starves.
-  tickDebt = Math.min(tickDebt + SPEEDS[speed] * dt, SPEEDS[speed] * 0.25 + 1);
+  const rate = speed === 0 ? 0 : (watchTps ?? SPEEDS[speed]);
+  tickDebt = Math.min(tickDebt + rate * dt, rate * 0.25 + 1);
   const deadline = performance.now() + 12;
   while (tickDebt >= 1) {
     game.step();
@@ -108,5 +116,34 @@ function frame(now: number): void {
 }
 
 window.addEventListener('resize', () => renderer?.resize());
-start(newGame(defaultOpts(), SIM_MODULES));
+
+// Dev/testing URL params: ?seed=42&size=small|medium|large&ff=120 (fast-forward N years before the
+// first frame) &speed=0..4 (initial speed index).
+{
+  const params = new URLSearchParams(location.search);
+  const first = newGame(defaultOpts(), SIM_MODULES);
+  const ffYears = Math.max(0, Math.min(2000, Number(params.get('ff')) || 0));
+  for (let i = 0; i < ffYears * 360; i++) first.step();
+  if (params.has('speed')) speed = Math.max(0, Math.min(SPEEDS.length - 1, Number(params.get('speed')) | 0));
+  // ?ffbattle=200 keeps simulating (up to 60 more years) until a battle with at least that many men
+  // has reached the clash, then opens the game looking at it (&zoom=0..7, default 6).
+  const minMen = Number(params.get('ffbattle')) || 0;
+  let found: { id: number; x: number; y: number } | null = null;
+  if (minMen > 0) {
+    for (let i = 0; i < 60 * 360 && !found; i++) {
+      first.step();
+      for (const b of first.world.battles.values()) {
+        const men = b.sides[0].startMen + b.sides[1].startMen;
+        if (b.endTick === null && b.phase === 'clash' && men >= minMen) found = { id: b.id, x: b.x, y: b.y };
+      }
+    }
+  }
+  start(first);
+  const view = renderer as RendererApi | null;
+  if (found && view) {
+    view.setCamera({ x: found.x, y: found.y, zoom: params.has('zoom') ? Number(params.get('zoom')) : 6 });
+    view.focus(found.x, found.y, true);
+    view.setSelection({ type: 'battle', id: found.id });
+  }
+}
 requestAnimationFrame(frame);

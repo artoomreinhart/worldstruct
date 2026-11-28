@@ -5,7 +5,7 @@
 import { DAYS_PER_YEAR } from '../src/core/constants';
 import { loadGame, newGame, WORLD_SIZES } from '../src/core/game';
 import { deserializeWorld, serializeWorld } from '../src/core/save';
-import { activeWars, isAlive, isRealmAlive } from '../src/core/util';
+import { activeWars, isAlive, isRealmAlive, realmPop, realmSettlements } from '../src/core/util';
 import { SIM_MODULES } from '../src/modules';
 
 function arg(name: string, fallback: string): string {
@@ -67,10 +67,66 @@ for (let y = 1; y <= years; y++) {
 const ms = performance.now() - t1;
 console.log(`simulated ${years} years in ${(ms / 1000).toFixed(1)} s (${((years * DAYS_PER_YEAR) / (ms / 1000)).toFixed(0)} ticks/s)`);
 
-const notable = game.world.chronicle.filter((e) => e.importance >= 2).slice(-25);
-if (notable.length) {
-  console.log('\nRecent notable history:');
-  for (const e of notable) console.log(`  Y${Math.floor(e.tick / DAYS_PER_YEAR) + 1} [${e.category}] ${e.text}`);
+const w = game.world;
+const yr = (t: number) => Math.floor(t / DAYS_PER_YEAR) + 1;
+if (process.argv.includes('--report')) {
+  const byCat: Record<string, number[]> = {};
+  for (const e of w.chronicle) (byCat[e.category] ??= [0, 0, 0, 0])[e.importance]++;
+  console.log('\nChronicle entries by category [imp1 / imp2 / imp3]:');
+  for (const k in byCat) console.log(`  ${k.padEnd(11)} ${byCat[k].slice(1).join(' / ')}`);
+
+  console.log('\nIndependent realms:');
+  const indep = [...w.realms.values()].filter((r) => isRealmAlive(r) && r.liegeId === null && !r.landless);
+  const sizeOf = (id: number) => realmSettlements(w, id, true).length;
+  indep.sort((a, b) => sizeOf(b.id) - sizeOf(a.id));
+  for (const r of indep.slice(0, 20)) {
+    const ruler = r.rulerId !== null ? game.ctx.api.characters.fullName(r.rulerId) : '-';
+    console.log(
+      `  ${game.ctx.api.politics.fullName(r.id).padEnd(34)} ${String(sizeOf(r.id)).padStart(3)} settl, ` +
+        `${String(Math.round(realmPop(w, r.id))).padStart(7)} pop, ${r.vassalIds.length} vassals, ` +
+        `${r.government}/${r.succession}, stab ${Math.round(r.stability)}, legit ${Math.round(r.legitimacy)}, gold ${Math.round(r.treasury)}, ${ruler}`,
+    );
+  }
+  console.log('\nCultures:');
+  const cultures = [...w.cultures.values()].filter((c) => c.extinctTick === null).sort((a, b) => b.population - a.population);
+  for (const c of cultures.slice(0, 16)) {
+    console.log(
+      `  ${c.name.padEnd(14)} pop ${String(Math.round(c.population)).padStart(7)} era ${c.era} ${c.ethos.padEnd(10)} ` +
+        `${c.archStyle.padEnd(7)} parent ${c.parentId ?? '-'} innov ${c.innovations.length} trad ${c.traditions.join(',')}`,
+    );
+  }
+  console.log('\nFaiths:');
+  const faiths = [...w.religions.values()].filter((r) => r.extinctTick === null).sort((a, b) => b.followers - a.followers);
+  for (const r of faiths.slice(0, 16)) {
+    console.log(
+      `  ${r.name.padEnd(38)} ${String(Math.round(r.followers)).padStart(7)} ${r.kind.padEnd(16)} org ${r.organized ? 'y' : 'n'} ` +
+        `fervor ${Math.round(r.fervor)} parent ${r.parentId ?? '-'}`,
+    );
+  }
+  const tiers = [0, 0, 0, 0, 0];
+  for (const s of w.settlements.values()) tiers[s.tier]++;
+  console.log(`\nSettlement tiers [camp / village / town / city / metropolis]: ${tiers.join(' / ')}`);
+  const kinds: Record<string, number> = {};
+  const results: Record<string, number> = {};
+  for (const x of w.wars.values()) {
+    kinds[x.cb.kind] = (kinds[x.cb.kind] ?? 0) + 1;
+    results[String(x.result)] = (results[String(x.result)] ?? 0) + 1;
+  }
+  console.log(`Wars by casus belli: ${JSON.stringify(kinds)}`);
+  console.log(`War results: ${JSON.stringify(results)}`);
+  console.log('\nWorld-shaking history (importance 3):');
+  for (const e of w.chronicle.filter((e) => e.importance === 3).slice(-40)) console.log(`  Y${yr(e.tick)} [${e.category}] ${e.text}`);
+  console.log('\nSample of notable history (importance 2, excluding religion flips):');
+  const imp2 = w.chronicle.filter((e) => e.importance === 2 && !/ turns from /.test(e.text));
+  for (let i = 0; i < imp2.length; i += Math.max(1, Math.floor(imp2.length / 45))) {
+    console.log(`  Y${yr(imp2[i].tick)} [${imp2[i].category}] ${imp2[i].text}`);
+  }
+} else {
+  const notable = w.chronicle.filter((e) => e.importance >= 2).slice(-25);
+  if (notable.length) {
+    console.log('\nRecent notable history:');
+    for (const e of notable) console.log(`  Y${yr(e.tick)} [${e.category}] ${e.text}`);
+  }
 }
 
 if (game.errorCount > 0) {

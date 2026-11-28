@@ -104,5 +104,10 @@ export const TIER_POP = [0, 150, 800, 3000, 10000] as const;
 /** Realm ranks. */
 export const RANK_NAMES = ['Tribe', 'Chiefdom', 'Principality', 'Kingdom', 'Empire'] as const;
 
+/** Tactical battles advance this many sub-steps per tick (day). */
+export const BATTLE_STEPS_PER_DAY = 6;
+/** Ticks per second while the player is watching a battle in slow motion. */
+export const WATCH_TPS = 0.75;
+
 /** Simulation speeds in ticks (days) per real second; index 0 = paused. */
 export const SPEEDS = [0, 3, 12, 45, 150] as const;

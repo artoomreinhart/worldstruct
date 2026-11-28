@@ -40,6 +40,7 @@ export function createEmptyWorld(seed: number, width: number, height: number, na
     armies: new Map(),
     units: new Map(),
     wars: new Map(),
+    battles: new Map(),
     chronicle: [],
     divine: { power: 100, maxPower: 200, sandbox: false, miracles: 0, wraths: 0 },
     ext: {},

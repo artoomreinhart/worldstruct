@@ -22,7 +22,8 @@ export type EntityType =
   | 'religion'
   | 'army'
   | 'war'
-  | 'unit';
+  | 'unit'
+  | 'battle';
 
 export interface EntityRef {
   type: EntityType;
@@ -81,6 +82,8 @@ export interface World {
   armies: Map<Id, Army>;
   units: Map<Id, Unit>;
   wars: Map<Id, War>;
+  /** Tactical battles in progress (and for a few days after they end, for the result display). */
+  battles: Map<Id, Battle>;
 
   chronicle: ChronicleEntry[];
   divine: DivineState;
@@ -649,6 +652,113 @@ export interface War {
 }
 
 // ---------------------------------------------------------------------------
+// Tactical battles (owned by the military module, drawn by the renderer)
+//
+// When hostile armies meet they do not resolve abstractly: a Battle is created and each army deploys as
+// REGIMENTS on the map around the battle centre. The battle is simulated in sub-steps
+// (BATTLE_STEPS_PER_DAY per tick): lines advance, archers loose volleys, cavalry flanks and charges,
+// infantry grinds in melee, regiments break and rout, the winner pursues. Regiment positions are in
+// tile coordinates (floats) on the real terrain, so the renderer can draw every formation and the
+// player can watch nations fight.
+// ---------------------------------------------------------------------------
+
+export type RegimentKind =
+  | 'infantry' // sword/axe line infantry
+  | 'spearmen' // cheap, strong vs cavalry
+  | 'archers' // ranged foot
+  | 'skirmishers' // javelins/slings: short range, fast, weak in melee
+  | 'cavalry' // shock cavalry: charges, flanks, pursues
+  | 'horse_archers' // mounted ranged (steppe peoples)
+  | 'guard'; // elite household troops (the general rides with one of these)
+
+export type RegimentState =
+  | 'deploying' // forming up at its start position
+  | 'advancing' // marching toward a position / the enemy line
+  | 'holding' // standing its ground
+  | 'shooting' // loosing volleys at targetId
+  | 'charging' // closing fast to melee (charge bonus on impact)
+  | 'melee' // locked in combat with targetId
+  | 'routing' // broken, fleeing toward its side's rear
+  | 'pursuing' // chasing routers
+  | 'gone'; // destroyed or fled the field (kept for the after-battle report)
+
+export interface Regiment {
+  id: Id;
+  armyId: Id;
+  realmId: Id;
+  side: 0 | 1;
+  kind: RegimentKind;
+  /** e.g. "2nd Avarian Spears", "Household Guard of King Aldric". */
+  name: string;
+  men: number;
+  startMen: number;
+  morale: number; // 0..100; routs when it breaks
+  fatigue: number; // 0..100
+  /** Centre of the formation in tile coordinates (float). */
+  x: number;
+  y: number;
+  /** Direction the formation faces, radians (0 = +x). */
+  facing: number;
+  /** Width of the formation's front in tiles (renderer derives ranks/files from men and this). */
+  frontage: number;
+  state: RegimentState;
+  /** Enemy regiment being shot at / charged / fought, else null. */
+  targetId: Id | null;
+  /** True for the regiment the side's general fights in. */
+  hasGeneral: boolean;
+  kills: number;
+}
+
+/** A flight of missiles, for the renderer to draw as arrow arcs. */
+export interface Volley {
+  fromX: number;
+  fromY: number;
+  toX: number;
+  toY: number;
+  /** battle.step at which it was loosed. */
+  step: number;
+  /** Rough number of missiles (scales how many arcs are drawn). */
+  count: number;
+}
+
+export interface BattleSide {
+  /** Leading realm of this side (colour of the side in the UI). */
+  realmId: Id;
+  armyIds: Id[];
+  /** Commanding character, if any. */
+  leaderId: Id | null;
+  startMen: number;
+  losses: number;
+}
+
+export type BattlePhase = 'deploy' | 'skirmish' | 'clash' | 'rout' | 'over';
+
+export interface Battle {
+  id: Id;
+  /** "Battle of Mirhold". */
+  name: string;
+  warId: Id | null;
+  /** 'field' between armies; 'assault' when besiegers storm a settlement defended by its garrison. */
+  kind: 'field' | 'assault';
+  settlementId: Id | null;
+  /** Battlefield centre tile and radius in tiles (regiments stay within it). */
+  x: number;
+  y: number;
+  radius: number;
+  startTick: number;
+  endTick: number | null;
+  /** Sub-steps simulated so far (BATTLE_STEPS_PER_DAY per tick). */
+  step: number;
+  phase: BattlePhase;
+  /** sides[0] = attacker (the side that marched in), sides[1] = defender. */
+  sides: [BattleSide, BattleSide];
+  regiments: Regiment[];
+  /** Recent volleys only (capped ~16), oldest first. */
+  volleys: Volley[];
+  winner: 0 | 1 | null;
+}
+
+// ---------------------------------------------------------------------------
 // Chronicle (the history log) and transient events
 // ---------------------------------------------------------------------------
 
@@ -724,6 +834,11 @@ export interface GameEvents {
   characterMarried: { aId: Id; bId: Id };
   warDeclared: { warId: Id };
   warEnded: { warId: Id; result: WarResult };
+  /** A tactical battle begins (armies are deploying). UI offers to watch it. */
+  battleStarted: { battleId: Id; x: number; y: number };
+  /** A tactical battle is decided; world.battles keeps it a few more days for the result display. */
+  battleEnded: { battleId: Id; winnerRealmId: Id; loserRealmId: Id };
+  /** Emitted once per finished battle, after battleEnded (kept for older listeners). */
   battleFought: { warId: Id | null; x: number; y: number; winnerRealmId: Id; loserRealmId: Id };
   cultureCreated: { cultureId: Id; parentId: Id | null };
   religionCreated: { religionId: Id; parentId: Id | null };

@@ -80,6 +80,7 @@ export function deserializeWorld(json: string): World {
     return value;
   }) as World;
   if (world.saveVersion !== SAVE_VERSION) throw new Error(`Unsupported save version ${world.saveVersion}`);
+  world.battles ??= new Map(); // saves from before tactical battles
   world.dirtyChunks = new Set();
   markAllDirty(world);
   return world;

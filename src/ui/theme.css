@@ -1,0 +1,366 @@
+/* ==========================================================================
+   Worldstruct UI theme — pixel-art HUD. Shared by the shell and the panels.
+   Everything is namespaced `ws-`. The #ui root has pointer-events: none;
+   interactive surfaces opt back in with .ws-interactive (panels do already).
+   ========================================================================== */
+
+@import '@fontsource/silkscreen/400.css';
+@import '@fontsource/silkscreen/700.css';
+@import '@fontsource/pixelify-sans/400.css';
+@import '@fontsource/pixelify-sans/600.css';
+
+:root {
+  /* surfaces */
+  --ws-bg: #12141d;
+  --ws-panel: #1b1f2e;
+  --ws-panel-2: #242a3d;
+  --ws-panel-3: #2f3750;
+  --ws-edge-light: #4a5578;
+  --ws-edge-dark: #080a10;
+  /* ink */
+  --ws-text: #ebe4cf;
+  --ws-text-dim: #a39f8f;
+  --ws-text-faint: #6f6e68;
+  /* accents */
+  --ws-gold: #e8c170;
+  --ws-gold-dark: #a8742f;
+  --ws-good: #7fc96b;
+  --ws-bad: #e0604f;
+  --ws-divine: #8fd3ff;
+  --ws-war: #d9573f;
+  --ws-faith: #c69cf0;
+  --ws-culture: #f0a35a;
+  --ws-politics: #7fa8e8;
+  /* type */
+  --ws-font-label: 'Silkscreen', 'Courier New', monospace;
+  --ws-font-body: 'Pixelify Sans', 'Trebuchet MS', sans-serif;
+  /* metrics */
+  --ws-px: 2px; /* one "art pixel" of UI border */
+  --ws-topbar-h: 40px;
+}
+
+.ws-root {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  font-family: var(--ws-font-body);
+  font-size: 15px;
+  line-height: 1.25;
+  color: var(--ws-text);
+  -webkit-font-smoothing: none;
+  user-select: none;
+}
+.ws-root *,
+.ws-root *::before,
+.ws-root *::after {
+  box-sizing: border-box;
+}
+.ws-interactive {
+  pointer-events: auto;
+}
+
+/* ---- panel: bevelled pixel frame ---- */
+.ws-panel {
+  pointer-events: auto;
+  background: var(--ws-panel);
+  border: var(--ws-px) solid var(--ws-edge-dark);
+  box-shadow:
+    inset var(--ws-px) var(--ws-px) 0 var(--ws-edge-light),
+    inset calc(var(--ws-px) * -1) calc(var(--ws-px) * -1) 0 #0e1018,
+    0 4px 0 rgba(0, 0, 0, 0.35);
+}
+.ws-panel-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  background: var(--ws-panel-3);
+  border-bottom: var(--ws-px) solid var(--ws-edge-dark);
+  font-family: var(--ws-font-label);
+  font-size: 12px;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: var(--ws-gold);
+}
+.ws-panel-body {
+  padding: 10px;
+}
+.ws-inset {
+  background: var(--ws-bg);
+  border: var(--ws-px) solid var(--ws-edge-dark);
+  box-shadow: inset var(--ws-px) var(--ws-px) 0 #05060a;
+}
+
+/* ---- text ---- */
+.ws-label {
+  font-family: var(--ws-font-label);
+  font-size: 11px;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: var(--ws-text-dim);
+}
+.ws-title {
+  font-family: var(--ws-font-label);
+  font-size: 16px;
+  color: var(--ws-gold);
+  letter-spacing: 1px;
+}
+.ws-dim {
+  color: var(--ws-text-dim);
+}
+.ws-good {
+  color: var(--ws-good);
+}
+.ws-bad {
+  color: var(--ws-bad);
+}
+.ws-gold {
+  color: var(--ws-gold);
+}
+/* clickable entity reference inside text */
+.ws-link {
+  pointer-events: auto;
+  color: var(--ws-divine);
+  cursor: pointer;
+  text-decoration: underline dotted rgba(143, 211, 255, 0.5);
+  text-underline-offset: 2px;
+}
+.ws-link:hover {
+  color: #fff;
+}
+
+/* ---- buttons ---- */
+.ws-btn {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 3px 10px;
+  font-family: var(--ws-font-label);
+  font-size: 11px;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: var(--ws-text);
+  background: var(--ws-panel-2);
+  border: var(--ws-px) solid var(--ws-edge-dark);
+  box-shadow:
+    inset var(--ws-px) var(--ws-px) 0 var(--ws-edge-light),
+    inset calc(var(--ws-px) * -1) calc(var(--ws-px) * -1) 0 #10121b;
+  cursor: pointer;
+}
+.ws-btn:hover {
+  background: var(--ws-panel-3);
+  color: #fff;
+}
+.ws-btn:active,
+.ws-btn.is-active {
+  background: var(--ws-gold-dark);
+  color: #fff7dc;
+  box-shadow:
+    inset var(--ws-px) var(--ws-px) 0 #5e3d12,
+    inset calc(var(--ws-px) * -1) calc(var(--ws-px) * -1) 0 var(--ws-gold);
+}
+.ws-btn:disabled,
+.ws-btn.is-disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.ws-btn-icon {
+  min-width: 32px;
+  padding: 2px 4px;
+  font-size: 16px;
+}
+.ws-btn-danger:hover {
+  background: #6e241c;
+}
+
+/* ---- tabs ---- */
+.ws-tabs {
+  display: flex;
+  gap: 2px;
+  padding: 0 6px;
+  border-bottom: var(--ws-px) solid var(--ws-edge-dark);
+  background: var(--ws-panel-2);
+}
+.ws-tab {
+  pointer-events: auto;
+  padding: 6px 10px 4px;
+  font-family: var(--ws-font-label);
+  font-size: 11px;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: var(--ws-text-dim);
+  background: transparent;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  cursor: pointer;
+}
+.ws-tab:hover {
+  color: var(--ws-text);
+}
+.ws-tab.is-active {
+  color: var(--ws-gold);
+  border-bottom-color: var(--ws-gold);
+}
+
+/* ---- chips, bars, rows ---- */
+.ws-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  font-size: 13px;
+  background: var(--ws-panel-2);
+  border: 1px solid var(--ws-edge-light);
+  white-space: nowrap;
+}
+.ws-chip.is-good {
+  border-color: var(--ws-good);
+  color: var(--ws-good);
+}
+.ws-chip.is-bad {
+  border-color: var(--ws-bad);
+  color: var(--ws-bad);
+}
+.ws-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border: 1px solid #000;
+  vertical-align: baseline;
+}
+.ws-bar {
+  position: relative;
+  height: 10px;
+  background: var(--ws-bg);
+  border: var(--ws-px) solid var(--ws-edge-dark);
+}
+.ws-bar > i {
+  display: block;
+  height: 100%;
+  background: var(--ws-gold);
+}
+.ws-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 2px 0;
+}
+.ws-row > :first-child {
+  color: var(--ws-text-dim);
+}
+.ws-divider {
+  height: var(--ws-px);
+  margin: 8px 0;
+  background: var(--ws-edge-dark);
+  box-shadow: 0 var(--ws-px) 0 rgba(74, 85, 120, 0.4);
+}
+.ws-grid-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px 14px;
+}
+
+/* ---- lists / tables ---- */
+.ws-list-item {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  cursor: pointer;
+}
+.ws-list-item:nth-child(odd) {
+  background: rgba(255, 255, 255, 0.03);
+}
+.ws-list-item:hover {
+  background: var(--ws-panel-3);
+}
+.ws-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+.ws-table th {
+  position: sticky;
+  top: 0;
+  padding: 5px 8px;
+  text-align: left;
+  font-family: var(--ws-font-label);
+  font-size: 10px;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: var(--ws-text-dim);
+  background: var(--ws-panel-2);
+  cursor: pointer;
+}
+.ws-table td {
+  padding: 4px 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.05);
+}
+.ws-table tbody tr {
+  pointer-events: auto;
+  cursor: pointer;
+}
+.ws-table tbody tr:hover {
+  background: var(--ws-panel-3);
+}
+
+/* ---- scrolling ---- */
+.ws-scroll {
+  pointer-events: auto;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--ws-edge-light) var(--ws-bg);
+}
+.ws-scroll::-webkit-scrollbar {
+  width: 10px;
+}
+.ws-scroll::-webkit-scrollbar-track {
+  background: var(--ws-bg);
+}
+.ws-scroll::-webkit-scrollbar-thumb {
+  background: var(--ws-edge-light);
+  border: 2px solid var(--ws-bg);
+}
+
+/* ---- inputs ---- */
+.ws-input,
+.ws-select {
+  pointer-events: auto;
+  min-height: 28px;
+  padding: 3px 8px;
+  font-family: var(--ws-font-body);
+  font-size: 15px;
+  color: var(--ws-text);
+  background: var(--ws-bg);
+  border: var(--ws-px) solid var(--ws-edge-dark);
+  box-shadow: inset var(--ws-px) var(--ws-px) 0 #05060a;
+  outline: none;
+}
+.ws-input:focus,
+.ws-select:focus {
+  border-color: var(--ws-gold-dark);
+}
+
+/* ---- tooltip & pixel canvases ---- */
+.ws-tooltip {
+  position: fixed;
+  z-index: 1000;
+  max-width: 300px;
+  padding: 6px 9px;
+  font-size: 14px;
+  color: var(--ws-text);
+  background: #0c0e15;
+  border: var(--ws-px) solid var(--ws-gold-dark);
+  box-shadow: 0 4px 0 rgba(0, 0, 0, 0.4);
+  pointer-events: none;
+  white-space: pre-line;
+}
+.ws-pixel {
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}

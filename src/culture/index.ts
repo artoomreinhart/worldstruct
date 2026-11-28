@@ -1,7 +1,10 @@
-import type { Ctx } from "../core/api";
-import { stubApi } from "../core/stub";
+import type { Ctx } from '../core/api';
+import { CultureEngine } from './engine';
+import { install as installSim } from './sim';
 
-// STUB - replaced by the culture module implementation.
+/** Culture module: cultures, procedural languages, innovations/eras, assimilation, divergence. */
 export function install(ctx: Ctx): void {
-  ctx.api.culture = stubApi("culture");
+  const eng = new CultureEngine(ctx);
+  ctx.api.culture = eng.api();
+  installSim(ctx, eng);
 }

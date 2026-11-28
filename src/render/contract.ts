@@ -61,6 +61,21 @@ export type ModelKind =
   | 'herd' // variant = species (deer, sheep, bison, horses, camels...)
   | 'predator' // variant = wolf, bear, big cat
   | 'monster'
+  // ---- battlefield figures (tactical battles) ----
+  // One figure stands for several men. `style` = the army culture's archStyle (equipment flavour),
+  // tint = realm colour (shields, tunics, plumes). `variant` is the animation pose:
+  // 0 = standing/ready, 1 = mid-stride, 2 = striking / loosing. All face +X.
+  | 'soldier_infantry'
+  | 'soldier_spear'
+  | 'soldier_archer'
+  | 'soldier_skirmisher'
+  | 'soldier_cavalry'
+  | 'soldier_horse_archer'
+  | 'soldier_guard'
+  | 'soldier_general' // mounted commander with a plume/cloak; variant as above
+  | 'corpse' // a fallen soldier lying flat (variants for shape)
+  | 'regiment_banner' // small standard carried by a regiment; tint = realm colour
+  | 'arrow' // a single arrow/javelin, pointing +X, tiny
   // ---- misc ----
   | 'flame' // small fire for burning tiles (render core animates scale)
   | 'banner' // capital/holy-site flag pole; tint = owner colour

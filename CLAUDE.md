@@ -122,3 +122,11 @@ systems with `ctx.addSystem` and subscribes to `ctx.events`. Order is in `src/mo
   in headless runs nobody listens, which is fine.
 - **Structure looks** are derived by the renderer: architecture style from the owning settlement's
   dominant culture (`culture.archStyle`), tint from the realm colour (temples: the dominant faith colour).
+- **Tactical battles:** when hostile armies meet, military creates a `Battle` in `world.battles` (types.ts)
+  and deploys each army as `Regiment`s on the real terrain around the battle centre. Military simulates it
+  in `BATTLE_STEPS_PER_DAY` sub-steps per tick (advance, missile volleys, cavalry flanking and charges,
+  melee, morale breaks, rout and pursuit), keeps each army's `soldiers` in sync with its regiments, emits
+  `battleStarted` / `battleEnded` (then the older `battleFought`), and deletes the Battle a few days after
+  it ends. The renderer draws every regiment as a formation of soldier figures plus volleys and the fallen;
+  the UI offers to watch (camera focus + `app.setWatchSpeed(WATCH_TPS)` slow motion) and shows a live
+  battle panel. Armies in a battle have `state === 'fighting'` and do not move on the strategic map.

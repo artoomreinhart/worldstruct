@@ -1,0 +1,427 @@
+/* Battle tray, watch bar and result card (see shell/battles.ts). */
+
+/* ---------------------------------------------------------------- tray */
+.ws-battles {
+  position: absolute;
+  top: 52px;
+  left: 238px;
+  width: 316px;
+  z-index: 5;
+}
+.ws-bt-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 4px 0 8px;
+  background: #4a1d18;
+  border-bottom: var(--ws-px) solid var(--ws-edge-dark);
+}
+.ws-bt-head .ws-label {
+  color: #ffb08f;
+}
+.ws-bt-ico {
+  color: #ff7a5a;
+  font-size: 14px;
+  line-height: 1;
+  font-family: 'Segoe UI Symbol', 'Segoe UI Emoji', sans-serif;
+}
+.ws-bt-count {
+  min-width: 18px;
+  padding: 0 4px;
+  font-size: 12px;
+  text-align: center;
+  color: #fff;
+  background: var(--ws-war);
+  border: 1px solid #000;
+  animation: ws-bt-pulse 1.4s steps(2) infinite;
+}
+@keyframes ws-bt-pulse {
+  50% {
+    background: #a13a29;
+  }
+}
+.ws-battles.is-collapsed .ws-bt-body,
+.ws-root.is-watching .ws-battles .ws-bt-body {
+  display: none;
+}
+.ws-battles.is-collapsed .ws-bt-head,
+.ws-root.is-watching .ws-battles .ws-bt-head {
+  border-bottom: 0;
+}
+.ws-root.is-watching .ws-battles {
+  width: auto;
+}
+.ws-root.is-watching .ws-battles .ws-mm-toggle,
+.ws-root.is-watching .ws-battles .ws-tb-spacer {
+  display: none;
+}
+.ws-bt-rows {
+  display: flex;
+  flex-direction: column;
+}
+.ws-bt-row {
+  pointer-events: auto;
+  padding: 4px 8px 5px;
+  cursor: pointer;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+.ws-bt-row:hover {
+  background: var(--ws-panel-3);
+}
+.ws-bt-row.is-watched {
+  background: rgba(217, 87, 63, 0.18);
+}
+.ws-bt-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ws-bt-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ws-gold);
+  font-size: 14px;
+}
+.ws-bt-phase {
+  flex: none;
+  padding: 0 4px;
+  font-family: var(--ws-font-label);
+  font-size: 8px;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: var(--ws-text-dim);
+  border: 1px solid var(--ws-edge-light);
+}
+.ws-bt-phase.is-clash {
+  color: #ffb08f;
+  border-color: #c4553a;
+}
+.ws-bt-phase.is-rout {
+  color: #fff;
+  background: var(--ws-bad);
+  border-color: var(--ws-bad);
+}
+.ws-bt-watch {
+  flex: none;
+  min-height: 20px;
+  padding: 0 7px;
+  font-size: 9px;
+}
+.ws-bt-sides {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 3px;
+}
+.ws-bt-side {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex: 0 0 84px;
+  min-width: 0;
+  font-size: 12px;
+}
+.ws-bt-side.is-right {
+  justify-content: flex-end;
+}
+.ws-bt-realm {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ws-bt-realm.is-right {
+  text-align: right;
+}
+.ws-bt-bar {
+  flex: 1;
+  display: flex;
+  height: 8px;
+  background: #000;
+  border: 1px solid #000;
+}
+.ws-bt-bar > i {
+  display: block;
+  height: 100%;
+  transition: width 0.25s linear;
+}
+.ws-bt-nums {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 1px;
+  font-size: 11px;
+  color: var(--ws-text-dim);
+}
+.ws-bt-more {
+  padding: 3px 8px;
+  font-size: 12px;
+}
+.ws-bt-auto {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  font-size: 12px;
+  color: var(--ws-text-dim);
+  background: var(--ws-panel-2);
+  cursor: pointer;
+}
+.ws-bt-check {
+  margin: 0;
+  accent-color: var(--ws-gold-dark);
+}
+
+/* ---------------------------------------------------------------- watch bar */
+.ws-watch {
+  position: absolute;
+  top: 52px;
+  left: 372px;
+  right: 372px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  pointer-events: none;
+  z-index: 8;
+}
+.ws-watchbar {
+  border-color: #3a1410;
+}
+.ws-wb-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 32px;
+  padding: 2px 6px 2px 8px;
+  background: #4a1d18;
+  border-bottom: var(--ws-px) solid var(--ws-edge-dark);
+}
+.ws-wb-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+}
+.ws-wb-day {
+  flex: none;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.ws-wb-speed,
+.ws-wb-stop {
+  min-height: 24px;
+  padding: 0 6px;
+  font-size: 9px;
+  flex: none;
+}
+.ws-wb-follow {
+  min-height: 24px;
+  min-width: 26px;
+  font-size: 14px;
+  flex: none;
+}
+.ws-wb-stop {
+  background: #6e241c;
+}
+.ws-wb-stop:hover {
+  background: #8e2f24;
+}
+.ws-wb-sides {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px 2px;
+}
+.ws-wb-vs {
+  font-family: var(--ws-font-label);
+  font-size: 10px;
+}
+.ws-wb-side {
+  min-width: 0;
+}
+.ws-wb-who {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 15px;
+  margin-bottom: 3px;
+}
+.ws-wb-side.is-right .ws-wb-who {
+  flex-direction: row-reverse;
+}
+.ws-wb-banner {
+  flex: none;
+  line-height: 0;
+}
+.ws-wb-banner img {
+  display: block;
+  image-rendering: pixelated;
+}
+.ws-wb-realm {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ws-text);
+}
+.ws-wb-bar {
+  position: relative;
+  height: 16px;
+  background: #000;
+  border: var(--ws-px) solid var(--ws-edge-dark);
+}
+.ws-wb-bar > i {
+  display: block;
+  height: 100%;
+  transition: width 0.25s linear;
+}
+.ws-wb-side.is-right .ws-wb-bar > i {
+  margin-left: auto;
+}
+.ws-wb-men {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  line-height: 1;
+  color: #fff;
+  text-shadow: 1px 1px 0 #000, -1px 0 0 #000;
+  white-space: nowrap;
+}
+.ws-wb-mor {
+  height: 4px;
+  margin-top: 2px;
+  background: #000;
+}
+.ws-wb-mor > i {
+  display: block;
+  height: 100%;
+  transition: width 0.25s linear;
+}
+.ws-wb-side.is-right .ws-wb-mor > i {
+  margin-left: auto;
+}
+.ws-wb-caption {
+  padding: 3px 10px 7px;
+  text-align: center;
+  font-size: 15px;
+  font-style: italic;
+  color: var(--ws-text);
+}
+.ws-wb-caption.is-clash {
+  color: #ffb08f;
+}
+.ws-wb-caption.is-rout {
+  color: #ff7a5a;
+  font-weight: 700;
+}
+.ws-wb-caption.is-over {
+  color: var(--ws-gold);
+}
+.ws-root.is-watching .ws-toasts {
+  top: calc(52px + var(--ws-watch-h, 120px));
+}
+
+/* ---------------------------------------------------------------- result card */
+.ws-watchresult {
+  align-self: center;
+  width: min(100%, 380px);
+  padding: 8px 12px 8px;
+  border-color: #3a1410;
+  animation: ws-pop 0.2s steps(3) 1;
+}
+.ws-wr-grade {
+  text-align: center;
+  font-family: var(--ws-font-label);
+  font-size: 17px;
+  letter-spacing: 2px;
+  text-transform: uppercase;
+  color: var(--ws-gold);
+  margin-bottom: 4px;
+}
+.ws-wr-grade.is-pyrrhic {
+  color: #e0804f;
+}
+.ws-wr-grade.is-draw {
+  color: var(--ws-text-dim);
+}
+.ws-wr-victor {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-bottom: 4px;
+  font-size: 15px;
+}
+.ws-wr-victor img {
+  image-rendering: pixelated;
+}
+.ws-wr-loss {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  color: var(--ws-text-dim);
+}
+.ws-wr-gen {
+  margin-top: 2px;
+  font-size: 13px;
+  color: var(--ws-bad);
+}
+.ws-wr-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 7px;
+}
+.ws-wr-timer {
+  flex: 1;
+  height: 4px;
+  background: #000;
+}
+.ws-wr-timer > i {
+  display: block;
+  height: 100%;
+  background: var(--ws-gold-dark);
+}
+
+/* ---------------------------------------------------------------- bits elsewhere in the shell */
+.ws-toast-btn {
+  flex: none;
+  align-self: center;
+  min-height: 22px;
+  padding: 0 8px;
+  font-size: 9px;
+}
+.ws-toast-text {
+  flex: 1;
+}
+.ws-tb-speeds.is-slowmo::after {
+  content: '\1F422';
+  margin-left: 4px;
+  font-size: 13px;
+  line-height: 28px;
+}
+.ws-stat.is-battle .ws-ico {
+  animation: ws-bt-pulse2 1s steps(2) infinite;
+}
+@keyframes ws-bt-pulse2 {
+  50% {
+    filter: drop-shadow(0 0 3px #ff3b2a) saturate(1.8);
+  }
+}
+@media (max-width: 1360px) {
+  .ws-watch {
+    left: 352px;
+    right: 352px;
+  }
+}

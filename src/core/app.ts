@@ -11,6 +11,12 @@ export interface App {
   /** Index into SPEEDS (0 = paused). */
   getSpeed(): number;
   setSpeed(index: number): void;
+  /**
+   * Slow-motion override for watching a battle: the sim runs at this many ticks per second regardless
+   * of the selected speed (use WATCH_TPS). null restores the normal speed.
+   */
+  setWatchSpeed(tps: number | null): void;
+  getWatchSpeed(): number | null;
   /** Tear everything down and start a new world. */
   newGame(opts: NewGameOpts): void;
   save(slot: string): Promise<void>;
