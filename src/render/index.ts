@@ -22,12 +22,15 @@ import { createModelLibrary } from './models';
 import { Movers, Flames } from './movers';
 import { Overlays } from './overlays';
 import { hexRGB, type RGB } from './palette';
-import { BASE_Y, buildChunk, topY, type ChunkGeo, type TileInfo } from './terrain';
+import { createRealPlace } from './realplace';
+import { createVoxelPlace } from './voxels';
+import { BASE_Y, buildChunk, floorY, topY, type ChunkGeo, type TileInfo } from './terrain';
 
 interface ChunkRec {
   terrain: THREE.Mesh | null;
   decor: THREE.Mesh | null;
   water: THREE.Mesh | null;
+  blocks: THREE.Mesh | null;
   fires: number[];
 }
 
@@ -85,6 +88,13 @@ export function createRenderer(ctx: Ctx): RendererApi {
   const overlays = new Overlays(world);
   scene.add(movers.group, battlefield.group, flames.group, overlays.group, effects.group);
 
+  // a real place's standing town is the present day's: draw it in the Information Age look
+  const sceneryAge = world.geo?.kind === 'local' ? 2 : 0;
+  const real = createRealPlace(world, floorY);
+  const voxels = createVoxelPlace(world);
+  // one tile is one metre in a block world: it needs to be seen from much further out
+  if (voxels) rig.levels = [1, 2, 3, 4, 6, 8, 12, 16];
+
   function infoOf(sid: number): TileInfo | null {
     const hit = infoCache.get(sid);
     if (hit !== undefined) return hit;
@@ -121,7 +131,7 @@ export function createRenderer(ctx: Ctx): RendererApi {
   const chunks: (ChunkRec | undefined)[] = new Array(chunksX * chunksY);
   let fireLists: number[][] = [];
 
-  function setMesh(rec: ChunkRec, key: 'terrain' | 'decor' | 'water', geo: THREE.BufferGeometry | null): void {
+  function setMesh(rec: ChunkRec, key: 'terrain' | 'decor' | 'water' | 'blocks', geo: THREE.BufferGeometry | null): void {
     const old = rec[key];
     if (!geo) {
       if (old) {
@@ -135,7 +145,7 @@ export function createRenderer(ctx: Ctx): RendererApi {
       old.geometry.dispose();
       old.geometry = geo;
     } else {
-      const m = new THREE.Mesh(geo, key === 'terrain' ? terrainMat : key === 'decor' ? decorMat : waterMat);
+      const m = new THREE.Mesh(geo, key === 'terrain' ? terrainMat : key === 'water' ? waterMat : decorMat);
       if (key === 'water') m.renderOrder = 1;
       chunkGroup.add(m);
       rec[key] = m;
@@ -143,9 +153,10 @@ export function createRenderer(ctx: Ctx): RendererApi {
   }
 
   function applyChunk(ci: number, g: ChunkGeo): void {
-    const rec = (chunks[ci] ??= { terrain: null, decor: null, water: null, fires: [] });
+    const rec = (chunks[ci] ??= { terrain: null, decor: null, water: null, blocks: null, fires: [] });
     setMesh(rec, 'terrain', g.terrain);
     setMesh(rec, 'decor', g.decor);
+    setMesh(rec, 'blocks', g.blocks);
     setMesh(rec, 'water', g.water);
     rec.fires = g.fires;
   }
@@ -172,7 +183,76 @@ export function createRenderer(ctx: Ctx): RendererApi {
     fields = next;
   }
 
+  // Maps larger than the biggest preset would need gigabytes of meshes if every chunk were kept, so they
+  // are streamed: only chunks around the camera are built, and those left far behind are freed.
+  const totalChunks = chunksX * chunksY;
+  const stale = totalChunks > 420 ? new Uint8Array(totalChunks).fill(1) : null;
+  const live = new Set<number>();
+  let streamFrame = 0;
+  function processStream(need: Uint8Array): void {
+    for (const ci of world.dirtyChunks) if (ci >= 0 && ci < totalChunks) need[ci] = 1;
+    world.dirtyChunks.clear();
+    const fx = rig.x / CHUNK - 0.5;
+    const fy = rig.y / CHUNK - 0.5;
+    // ground the screen can reach from its centre (the 30-degree pitch doubles the vertical reach), plus
+    // a margin for mountains leaning into view
+    const reach = Math.ceil((Math.max(rig.wa / 2, rig.ha) / rig.ppu + Math.max(44, voxels?.tallest ?? 0)) / CHUNK);
+    const todo: number[] = [];
+    let fresh = false;
+    for (let cy = Math.max(0, Math.floor(fy - reach)); cy <= Math.min(chunksY - 1, Math.ceil(fy + reach)); cy++) {
+      for (let cx = Math.max(0, Math.floor(fx - reach)); cx <= Math.min(chunksX - 1, Math.ceil(fx + reach)); cx++) {
+        const ci = cy * chunksX + cx;
+        if (!need[ci] || (cx - fx) ** 2 + (cy - fy) ** 2 > reach * reach) continue;
+        todo.push(ci);
+        if (!live.has(ci)) fresh = true;
+      }
+    }
+    const dist2 = (ci: number): number => ((ci % chunksX) - fx) ** 2 + (((ci / chunksX) | 0) - fy) ** 2;
+    let done = 0;
+    if (todo.length) {
+      infoCache.clear();
+      todo.sort((a, b) => dist2(a) - dist2(b));
+      const budget = fresh ? 30 : 7;
+      const t0 = performance.now();
+      for (const ci of todo) {
+        applyChunk(ci, buildChunk({ world, lib, mode, info: infoOf, cleared: onBattlefield, sceneryAge, real, voxels }, ci % chunksX, (ci / chunksX) | 0));
+        need[ci] = 0;
+        live.add(ci);
+        builtChunks++;
+        done++;
+        if (performance.now() - t0 > budget) break;
+      }
+    }
+    // now and then, free what has been left well behind
+    if (++streamFrame % 30 === 0) {
+      const keep = (reach + 3) ** 2;
+      for (const ci of live) {
+        if (dist2(ci) <= keep) continue;
+        const rec = chunks[ci];
+        if (rec) {
+          setMesh(rec, 'terrain', null);
+          setMesh(rec, 'decor', null);
+          setMesh(rec, 'blocks', null);
+          setMesh(rec, 'water', null);
+        }
+        chunks[ci] = undefined;
+        live.delete(ci);
+        need[ci] = 1;
+        done++;
+      }
+    }
+    if (done) {
+      fireLists = [];
+      for (const ci of live) {
+        const r = chunks[ci];
+        if (r && r.fires.length) fireLists.push(r.fires);
+      }
+      overlays.heightsChanged();
+    }
+  }
+
   function processDirty(): void {
+    if (stale) return processStream(stale);
     const dirty = world.dirtyChunks;
     if (dirty.size === 0) return;
     infoCache.clear();
@@ -199,7 +279,7 @@ export function createRenderer(ctx: Ctx): RendererApi {
       }
       if (best < 0) break;
       dirty.delete(best);
-      const g = buildChunk({ world, lib, mode, info: infoOf, cleared: onBattlefield }, best % chunksX, (best / chunksX) | 0);
+      const g = buildChunk({ world, lib, mode, info: infoOf, cleared: onBattlefield, sceneryAge, real, voxels }, best % chunksX, (best / chunksX) | 0);
       applyChunk(best, g);
       builtChunks++;
       done++;
@@ -552,6 +632,7 @@ export function createRenderer(ctx: Ctx): RendererApi {
         if (!rec) continue;
         rec.terrain?.geometry.dispose();
         rec.decor?.geometry.dispose();
+        rec.blocks?.geometry.dispose();
         rec.water?.geometry.dispose();
       }
       chunkGroup.clear();

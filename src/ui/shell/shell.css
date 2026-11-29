@@ -614,6 +614,12 @@ input[type='range'].ws-range::-moz-range-thumb {
 .ws-form-ctrl .ws-input-num {
   flex: 0 0 72px;
 }
+.ws-form-note {
+  flex: 1 1 0;
+  min-width: 0;
+  font-size: 10px;
+  line-height: 1.25;
+}
 .ws-seg {
   display: flex;
   gap: 4px;
@@ -791,4 +797,62 @@ input[type='range'].ws-range::-moz-range-thumb {
   .ws-topbar {
     gap: 6px;
   }
+}
+
+/* the Real Earth menu */
+.ws-earth-head {
+  margin: 14px 0 4px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+.ws-earth > :first-child.ws-earth-head,
+.ws-earth > div:first-child > .ws-earth-head {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+.ws-earth-title {
+  font-family: var(--ws-font-label);
+  color: var(--ws-gold);
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  font-size: 12px;
+}
+.ws-earth-sub,
+.ws-earth-blurb,
+.ws-earth-note {
+  font-size: 12px;
+  line-height: 1.3;
+}
+.ws-earth-note {
+  margin-top: 8px;
+  font-size: 10px;
+}
+.ws-earth-results {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 2px 0 4px 122px;
+}
+.ws-earth-results:empty {
+  display: none;
+}
+.ws-earth-hit {
+  justify-content: flex-start;
+  text-align: left;
+  min-height: 26px;
+  font-family: var(--ws-font-body);
+  font-size: 12px;
+  letter-spacing: 0;
+  text-transform: none;
+  white-space: normal;
+}
+.ws-earth-picked {
+  font-size: 13px;
+}
+.ws-save-pinned {
+  margin-bottom: 6px;
+}
+.ws-earth-import {
+  margin-top: 8px;
 }

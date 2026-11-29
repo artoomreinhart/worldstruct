@@ -6,6 +6,8 @@ import { Biome, CHUNK, HEIGHT_STEP as HS, MAX_HEIGHT, SEA_LEVEL, SNOW_LEVEL, Str
 import { hash2 } from '../core/rng';
 import type { ArchStyle, World } from '../core/types';
 import type { ModelKind, ModelLibrary } from './contract';
+import type { RealPlace } from './realplace';
+import type { VoxelPlace } from './voxels';
 import {
   desat,
   hasLip,
@@ -50,12 +52,20 @@ export interface BuildEnv {
   info(settlementId: number): TileInfo | null;
   /** True on an active battlefield: scenery is hidden and buildings drawn low so the armies can be seen. */
   cleared?(x: number, y: number): boolean;
+  /** Tech age that ownerless buildings and roads are drawn in (a real place's present-day town). Default 0. */
+  sceneryAge?: number;
+  /** A real place's surveyed buildings and roads, drawn in place of tile models and road decals. */
+  real?: RealPlace | null;
+  /** A block world: the ground takes its blocks' colours and everything standing on it is drawn block for block. */
+  voxels?: VoxelPlace | null;
 }
 
 export interface ChunkGeo {
   terrain: THREE.BufferGeometry | null;
   decor: THREE.BufferGeometry | null;
   water: THREE.BufferGeometry | null;
+  /** A block world's blocks (drawn with the decor material). */
+  blocks: THREE.BufferGeometry | null;
   fires: number[];
 }
 
@@ -421,7 +431,8 @@ export function buildChunk(env: BuildEnv, cx: number, cy: number): ChunkGeo {
       // ------------------------------------------------ top colour
       let nat = naturalTop(biome, h, r1, r2);
       const st = w.structure[i];
-      if (!water && st !== 0) {
+      if (env.voxels && !water) nat = env.voxels.groundColor(i);
+      else if (!water && st !== 0) {
         if (st === Structure.Farm) nat = mixRGB(nat, FARM_SOIL, 0.8);
         else if (st === Structure.Pasture) nat = mixRGB(nat, PASTURE_GRASS, 0.55);
         else if (st !== Structure.Ruin) nat = mixRGB(nat, DIRT_TOWN, 0.4);
@@ -538,12 +549,13 @@ export function buildChunk(env: BuildEnv, cx: number, cy: number): ChunkGeo {
         T.flat(x - cs, y - cs, x + cs, y + cs, yr, RIVER_BANK);
         T.flat(x - hwr, y - hwr, x + hwr, y + hwr, yr + 0.004, RIVER_WATER);
       }
-      const rd = w.road[i];
+      // (a real place draws its roads from their surveyed lines instead)
+      const rd = env.real?.hasRoads || env.voxels ? 0 : w.road[i];
       if (rd > 0) {
         const hwd = rd === 1 ? 0.1 : 0.17;
         const yd = fy + 0.01;
         // roads on settled land follow the owner's tech age; open country keeps dirt and stone
-        const age = info?.age ?? 0;
+        const age = info?.age ?? env.sceneryAge ?? 0;
         const era = age > 0 ? ERA_ROADS[Math.min(ERA_ROADS.length, age) - 1] : null;
         const body = era ? era.body : rd === 1 ? ROAD_DIRT : ROAD_STONE;
         const edge = era ? era.edge : rd === 1 ? ROAD_EDGE : ROAD_STONE_EDGE;
@@ -655,7 +667,8 @@ export function buildChunk(env: BuildEnv, cx: number, cy: number): ChunkGeo {
       const cleared = env.cleared?.(x, y) ?? false;
       if (st !== 0) {
         const kind = STRUCT_KIND[st];
-        if (kind) {
+        // (a standing structure under a real building is that building: it needs no model of its own)
+        if (kind && !(st !== Structure.Ruin && (env.real?.covers(i) || env.voxels?.covers(i)))) {
           const faith = FAITH_STRUCT.has(st);
           let tint: RGB;
           if (NEUTRAL_STRUCT.has(st) || !info) tint = NEUTRAL_TINT;
@@ -664,7 +677,7 @@ export function buildChunk(env: BuildEnv, cx: number, cy: number): ChunkGeo {
           const geo = env.lib.get({
             kind,
             style: info?.style ?? 'timber',
-            age: info?.age ?? 0,
+            age: info?.age ?? env.sceneryAge ?? 0,
             level: w.structureVariant[i],
             variant: (hash2(x, y, 5) * 1024) | 0,
           });
@@ -680,7 +693,7 @@ export function buildChunk(env: BuildEnv, cx: number, cy: number): ChunkGeo {
             });
           }
         }
-      } else if (!roadHere && !cleared) {
+      } else if (!roadHere && !cleared && !env.voxels) {
         const fl = w.flora[i];
         let n = 0;
         const rp = hash2(x, y, 11);
@@ -722,6 +735,8 @@ export function buildChunk(env: BuildEnv, cx: number, cy: number): ChunkGeo {
     }
   }
 
+  env.real?.build(D, cx, cy, env.cleared);
+
   const terrain = T.toGeometry();
   const decor = D.toGeometry();
   let water: THREE.BufferGeometry | null = null;
@@ -733,7 +748,7 @@ export function buildChunk(env: BuildEnv, cx: number, cy: number): ChunkGeo {
     water.setAttribute('aEdge', new THREE.BufferAttribute(We.slice(), 4));
     water.computeBoundingSphere();
   }
-  return { terrain, decor, water, fires };
+  return { terrain, decor, water, blocks: env.voxels?.geometry(cx, cy, env.cleared) ?? null, fires };
 }
 
 export const MAX_Y = MAX_HEIGHT * HS + 4;

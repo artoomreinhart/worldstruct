@@ -116,7 +116,7 @@ export function mountUI(root: HTMLElement, app: App): UiHandle {
       return menus.open('main');
     }
     if (isTyping(e.target) || menus.isOpen()) return;
-    const digit = /^(?:Digit|Numpad)([1-4])$/.exec(e.code);
+    const digit = /^(?:Digit|Numpad)([1-7])$/.exec(e.code);
     if (digit) {
       if (!e.repeat) topbar.setSpeed(Number(digit[1]));
       return;

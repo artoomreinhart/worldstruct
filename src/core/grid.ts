@@ -264,7 +264,10 @@ export function findPath(
       stamp[ni] = gen;
       const hx = Math.abs(nx - tx);
       const hy = Math.abs(ny - ty);
-      const h = (Math.max(hx, hy) + 0.4142 * Math.min(hx, hy)) * 0.5; // admissible: min cost is 0.5 (paved road)
+      // Weighted towards the goal: open ground costs 1 per tile, so this is exact off-road and only
+      // overestimates along roads. Searches stay narrow instead of flooding outwards, at the price of
+      // occasionally missing a slightly cheaper detour by road.
+      const h = Math.max(hx, hy) + 0.4142 * Math.min(hx, hy);
       heap.push(ni, ng + h);
     }
   }

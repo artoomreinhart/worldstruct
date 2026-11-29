@@ -1,10 +1,13 @@
 // Headless simulation run for smoke-testing and balance checks:
-//   npm run sim -- --years 200 --seed 42 --size small [--era 6] [--save-roundtrip]
+//   npm run sim -- --years 200 --seed 42 --size small [--era 6] [--map earth] [--save-roundtrip]
 // --era N starts every people in era N (index into ERA_NAMES, 0 = Stone Age .. 10 = Stellar Age).
 // Prints a per-period summary and exits non-zero if any system threw.
 
+import { readFileSync } from 'node:fs';
 import { DAYS_PER_YEAR, ERA_NAMES, MAX_ERA } from '../src/core/constants';
-import { loadGame, newGame, WORLD_SIZES } from '../src/core/game';
+import { BUILTIN_MAPS, builtinMap } from '../src/core/maps';
+import { parseTerrainMap } from '../src/core/terrain';
+import { loadGame, newGame, suggestTribes, WORLD_SIZES } from '../src/core/game';
 import { deserializeWorld, serializeWorld } from '../src/core/save';
 import { activeWars, isAlive, isRealmAlive, realmPop, realmSettlements } from '../src/core/util';
 import { SIM_MODULES } from '../src/modules';
@@ -28,9 +31,21 @@ if (!Number.isInteger(startEra) || startEra < 0 || startEra > MAX_ERA) {
 
 if (quiet) console.warn = () => {};
 
-const dims = WORLD_SIZES[size];
+const preset = WORLD_SIZES[size];
+const width = Number(arg('width', String(preset.width)));
+const height = Number(arg('height', String(preset.height)));
+const dims = { width, height, tribes: Number(arg('tribes', String(width === preset.width && height === preset.height ? preset.tribes : suggestTribes(width, height)))) };
 const t0 = performance.now();
-let game = newGame({ seed, width: dims.width, height: dims.height, tribes: dims.tribes, name: 'Headless', startEra }, SIM_MODULES);
+// --map earth | earth-small plays on a built-in map instead of a generated one
+const mapId = arg('map', '');
+const map = mapId ? builtinMap(mapId) : undefined;
+if (mapId && !map) {
+  console.error(`--map must be one of: ${BUILTIN_MAPS.map((m) => m.id).join(', ')}`);
+  process.exit(2);
+}
+const terrain = map ? await parseTerrainMap(new Uint8Array(readFileSync(new URL(`../public/${map.file}`, import.meta.url)))) : undefined;
+if (map && !process.argv.includes('--tribes')) dims.tribes = map.tribes;
+let game = newGame({ seed, width: dims.width, height: dims.height, tribes: dims.tribes, name: map?.name ?? 'Headless', startEra, worldgen: terrain ? { terrain } : undefined }, SIM_MODULES);
 console.log(`worldgen + seeding: ${(performance.now() - t0).toFixed(0)} ms`);
 
 function summary(): string {

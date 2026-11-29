@@ -1,6 +1,6 @@
 // Minimap: 1 px per tile terrain/mode colouring (ImageData), overlay canvas with settlements + camera marker.
 
-import { Biome, MAX_HEIGHT, SEA_LEVEL, SNOW_LEVEL } from '../../core/constants';
+import { Biome, MAX_HEIGHT, SEA_LEVEL, SNOW_LEVEL, Structure } from '../../core/constants';
 import { dominant, topLiege } from '../../core/util';
 import { h } from '../dom';
 import type { Hud } from './env';
@@ -109,6 +109,7 @@ export function createMinimap(hud: Hud): Minimap {
     return (r << 16) | (g << 8) | b;
   };
 
+  const streetMap = world.geo?.kind === 'local';
   function terrainColor(i: number): number {
     const ht = world.height[i];
     const biome = world.biome[i];
@@ -119,6 +120,12 @@ export function createMinimap(hud: Hud): Minimap {
     if (ht >= SNOW_LEVEL && biome === Biome.Mountain) c = 0xf0f4f8;
     else if (world.river[i] > 0) c = 0x4f93d1;
     else c = shade(c, 0.78 + ((ht - SEA_LEVEL) / (MAX_HEIGHT - SEA_LEVEL)) * 0.55);
+    if (streetMap && biome > Biome.Lake) {
+      // a real place: its streets and buildings are the map
+      const st = world.structure[i];
+      if (world.road[i] > 0) c = world.road[i] === 2 ? 0x3c3d44 : 0x6d6658;
+      else if (st !== 0 && st !== Structure.Farm && st !== Structure.Pasture) c = 0xd8c6a4;
+    }
     return c;
   }
 

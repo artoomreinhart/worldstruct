@@ -7,7 +7,7 @@ import type { Rng } from '../core/rng';
 import { hash2 } from '../core/rng';
 import type { World } from '../core/types';
 import { clamp } from '../core/util';
-import { classifyLand, COAST_DEPTH, FERT_RANGE } from './biomes';
+import { classifyLand, COAST_DEPTH, FERT_RANGE, FLORA_MAX } from './biomes';
 import { fbm, fbm01, ridged, Simplex2, smoothstep } from './noise';
 import { placeResources } from './resources';
 
@@ -82,7 +82,8 @@ function makeBlobs(rng: Rng, W: number, H: number, layout: string, landFrac: num
     const r = Math.sqrt(area / (k * Math.PI)) * 0.95;
     for (const p of place(k, W * 0.08, H * 0.12)) blobs.push(mk(p, r * rng.range(0.6, 1.3), 1.2));
   } else {
-    const k = n < 16000 ? rng.int(2, 3) : n < 30000 ? rng.int(3, 4) : rng.int(3, 5);
+    // (maps beyond the largest preset get proportionally more continents instead of a few vast ones)
+    const k = n < 16000 ? rng.int(2, 3) : n < 30000 ? rng.int(3, 4) : n <= 110000 ? rng.int(3, 5) : Math.round(rng.int(3, 5) * Math.sqrt(n / 75000));
     const r = Math.sqrt(area / (k * Math.PI)) * 1.2;
     for (const p of place(k, W * 0.14, H * 0.18)) blobs.push(mk(p, r * rng.range(0.8, 1.2), rng.range(1.0, 1.4)));
   }
@@ -131,7 +132,7 @@ function erode(E: Float32Array, land: Uint8Array, W: number, H: number, talus: n
 }
 
 /** Chamfer distance to the nearest source tile (source tiles = 0). */
-function distTransform(src: Uint8Array, W: number, H: number): Float32Array {
+export function distTransform(src: Uint8Array, W: number, H: number): Float32Array {
   const n = W * H;
   const d = new Float32Array(n);
   const INF = 1e6;
@@ -236,6 +237,69 @@ class MinHeapF {
       ids[i] = id;
     }
     return top;
+  }
+}
+
+/**
+ * Vegetation and soil quality for every land tile, from its biome, moisture and distance to fresh water.
+ * `keepFlora`: the flora layer is already known (real places) — only clamp it to what the biome allows.
+ */
+export function growFlora(world: World, nFlora: Simplex2, nFert: Simplex2, dRiver: Float32Array, keepFlora = false): void {
+  const W = world.width;
+  const H = world.height_;
+  const { biome, moisture: moist, height: h } = world;
+  const flora = world.flora;
+  const fert = world.fertility;
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const i = y * W + x;
+      const b = biome[i];
+      if (b <= Biome.Lake) continue;
+      const patch = fbm01(nFlora, x / 7, y / 7, 3);
+      const m = moist[i] / 255;
+      let fl = 0;
+      switch (b) {
+        case Biome.Forest:
+          fl = patch > 0.62 ? 3 : patch > 0.3 ? 2 : 1;
+          if (m > 0.7 && fl < 3) fl++;
+          break;
+        case Biome.Rainforest:
+          fl = patch > 0.25 ? 3 : 2;
+          break;
+        case Biome.Taiga:
+          fl = patch > 0.55 ? 3 : patch > 0.25 ? 2 : 1;
+          break;
+        case Biome.Swamp:
+          fl = patch > 0.5 ? 2 : 1;
+          break;
+        case Biome.Grassland:
+          fl = patch > 0.74 ? 2 : patch > 0.58 ? 1 : 0;
+          break;
+        case Biome.Savanna:
+          fl = patch > 0.72 ? 1 : 0;
+          break;
+        case Biome.Steppe:
+          fl = patch > 0.82 ? 1 : 0;
+          break;
+        case Biome.Tundra:
+          fl = patch > 0.78 ? 1 : 0;
+          break;
+        case Biome.Mountain:
+          fl = h[i] <= MOUNTAIN_LEVEL + 4 && patch > 0.6 ? 1 : 0;
+          break;
+        case Biome.Desert:
+          fl = 0;
+          break;
+      }
+      if (fl > 0 && dRiver[i] <= 1.5 && b !== Biome.Desert) fl = Math.min(fl + 1, b === Biome.Grassland ? 2 : 3);
+      flora[i] = keepFlora ? Math.min(flora[i], FLORA_MAX[b] ?? 0) : fl;
+
+      const [lo, hi] = FERT_RANGE[b];
+      const ideal = 1 - Math.abs(m - 0.5) * 1.6;
+      let q = 0.4 * fbm01(nFert, x / 9, y / 9, 3) + 0.4 * clamp(ideal, 0, 1) + (dRiver[i] <= 1.5 ? 0.25 : dRiver[i] <= 3 ? 0.1 : 0);
+      if (h[i] > SEA_LEVEL + 15) q *= 0.8;
+      fert[i] = clamp(Math.round(lo + (hi - lo) * clamp(q, 0, 1)), lo, hi);
+    }
   }
 }
 
@@ -688,59 +752,7 @@ export function generateWorld(world: World, rng: Rng, opts: WorldgenOpts = {}): 
   }
 
   // ---------------- 7. flora & fertility ----------------
-  const flora = world.flora;
-  const fert = world.fertility;
-  for (let y = 0; y < H; y++) {
-    for (let x = 0; x < W; x++) {
-      const i = y * W + x;
-      const b = biome[i];
-      if (b <= Biome.Lake) continue;
-      const patch = fbm01(nFlora, x / 7, y / 7, 3);
-      const m = moist[i] / 255;
-      let fl = 0;
-      switch (b) {
-        case Biome.Forest:
-          fl = patch > 0.62 ? 3 : patch > 0.3 ? 2 : 1;
-          if (m > 0.7 && fl < 3) fl++;
-          break;
-        case Biome.Rainforest:
-          fl = patch > 0.25 ? 3 : 2;
-          break;
-        case Biome.Taiga:
-          fl = patch > 0.55 ? 3 : patch > 0.25 ? 2 : 1;
-          break;
-        case Biome.Swamp:
-          fl = patch > 0.5 ? 2 : 1;
-          break;
-        case Biome.Grassland:
-          fl = patch > 0.74 ? 2 : patch > 0.58 ? 1 : 0;
-          break;
-        case Biome.Savanna:
-          fl = patch > 0.72 ? 1 : 0;
-          break;
-        case Biome.Steppe:
-          fl = patch > 0.82 ? 1 : 0;
-          break;
-        case Biome.Tundra:
-          fl = patch > 0.78 ? 1 : 0;
-          break;
-        case Biome.Mountain:
-          fl = h[i] <= MOUNTAIN_LEVEL + 4 && patch > 0.6 ? 1 : 0;
-          break;
-        case Biome.Desert:
-          fl = 0;
-          break;
-      }
-      if (fl > 0 && dRiver[i] <= 1.5 && b !== Biome.Desert) fl = Math.min(fl + 1, b === Biome.Grassland ? 2 : 3);
-      flora[i] = fl;
-
-      const [lo, hi] = FERT_RANGE[b];
-      const ideal = 1 - Math.abs(m - 0.5) * 1.6;
-      let q = 0.4 * fbm01(nFert, x / 9, y / 9, 3) + 0.4 * clamp(ideal, 0, 1) + (dRiver[i] <= 1.5 ? 0.25 : dRiver[i] <= 3 ? 0.1 : 0);
-      if (h[i] > SEA_LEVEL + 15) q *= 0.8;
-      fert[i] = clamp(Math.round(lo + (hi - lo) * clamp(q, 0, 1)), lo, hi);
-    }
-  }
+  growFlora(world, nFlora, nFert, dRiver);
 
   // ---------------- 8. resources ----------------
   const nearLand = new Uint8Array(n);

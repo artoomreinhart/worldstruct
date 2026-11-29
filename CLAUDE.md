@@ -13,7 +13,13 @@ Stack: Vite + TypeScript (strict) + three.js. No UI framework (plain DOM). No ot
 - `npm run typecheck` — `tsc --noEmit`. `npm test` — vitest (`src/**/*.test.ts`).
 - `npm run sim -- --years 200 --seed 42 --size small [--quiet] [--save-roundtrip]` — headless
   simulation with a stats line every 25 years; exits non-zero if any system threw.
+  `--map earth | earth-small` plays on a built-in map instead of a generated one.
 - `node scripts/shot.mjs <url> <out.png> [w] [h] [waitMs]` — headless Chrome screenshot (WebGL works).
+- `python scripts/bake-earth.py --width 1024` — rebuild `public/maps/earth-*.wsmap` and the gazetteer from
+  open geodata (needs numpy + Pillow; sources are downloaded into the git-ignored `.cache/earth`).
+- While `npm run dev` / `npm run preview` runs, `scripts/arnis-plugin.ts` serves `/api/arnis/*`: it runs the
+  Arnis world generator (downloaded into `.cache/arnis` on first use) for a bounding box and hands the
+  Minecraft world back to the browser. A static build has no such bridge.
 
 ## Architecture
 
@@ -33,6 +39,11 @@ Stack: Vite + TypeScript (strict) + three.js. No UI framework (plain DOM). No ot
 | `src/powers`      | the player's god powers and divine power economy                                  |
 | `src/render`      | three.js pixel renderer (`models/` voxel model library, `effects/` VFX)           |
 | `src/ui`          | DOM HUD, toolbar, inspectors, chronicle, menus, portraits/heraldry                |
+
+`src/earth` is not a sim module: it is a loader that turns open map data into a `TerrainData`
+(`core/terrain.ts`) before a world exists, and it may use the network. `main.ts` calls it; the UI reaches
+it only through `App` (`newGameOnMap`, `visitPlace`, `importArnisWorld`, `searchPlaces`, `placeEngine`).
+What Minecraft blocks look like (colour, shape) lives in `core/blocks.ts`, shared by importer and renderer.
 
 Each sim module exports `install(ctx)` from its `index.ts`, which assigns `ctx.api.<name>`, registers
 systems with `ctx.addSystem` and subscribes to `ctx.events`. Order is in `src/modules.ts`.
@@ -71,7 +82,8 @@ systems with `ctx.addSystem` and subscribes to `ctx.events`. Order is in `src/mo
 
 ## Scale & pacing targets
 
-- 1 tick = 1 day, 30-day months, 360-day years. Speeds are 3 / 12 / 45 / 150 ticks per second.
+- 1 tick = 1 day, 30-day months, 360-day years. Speeds are 3 / 12 / 45 / 150 / 360 / 1080 ticks per
+  second and "maximum" (whatever the machine manages).
 - A tribe starts at 60–120 people. Tiers: village 150, town 800, city 3000, metropolis 10000.
 - By year ~100 the starting tribes should have spread into a few settlements each; by year ~300 a
   medium map (288x192) should hold 200–350 settlements, a few hundred thousand people, 20–60 independent
@@ -126,6 +138,36 @@ systems with `ctx.addSystem` and subscribes to `ctx.events`. Order is in `src/mo
   `techAgeOfEra(era)` (0 = all pre-industrial eras, then one per later era): unit names in `UNIT_NAMES`,
   models in `render/models/eras/` selected by `ModelSpec.age`, `Regiment.age` / `Volley.proj` in battles.
   Anything that raises a culture's era must emit `cultureEraAdvanced` so buildings are redrawn.
+- **World size:** presets in `WORLD_SIZES`, or any custom size within `MIN_WORLD_DIM`..`MAX_WORLD_DIM`
+  (64..1024 per side). Nothing may assume a preset size. On maps above ~420 chunks the renderer streams
+  chunk meshes around the camera (`processStream` in `render/index.ts`) instead of keeping them all.
+- **Real-Earth maps:** `WorldgenOpts.terrain` hands worldgen a ready-made `TerrainData` (heights, climate,
+  rivers, lakes; its size overrides `width`/`height`) and worldgen derives biomes, flora, fertility and
+  resources from it with the same rules as `reclassify`, so an untouched map is already a fixed point.
+  `world.geo` (`GeoRef`) says where the map lies on the globe; use `tileToLatLon` / `latLonToTile` /
+  `tileAddress` from `core/terrain.ts`, and never assume it is set. Two kinds: `miller` — the built-in
+  whole-Earth maps listed in `core/maps.ts` (Miller projection, centred on 11° E, one tile ≈ 30 km);
+  `local` — a real place at a fixed metres-per-tile, built one of two ways.
+  **Block worlds (the main way, 1 or 2 m per tile):** Arnis generates the place as a Minecraft world and
+  `earth/arnis.ts` converts it (`earth/anvil.ts` reads the region files): one tile per block column. The
+  ground becomes the tile — height (`LEVELS_PER_BLOCK` = 5 levels per block, so at most ~17 blocks of
+  relief; the bridge asks Arnis to flatten taller land), an explicit biome (`TerrainData.biome`: grass →
+  Grassland, pavement → Wasteland, water → Lake) and the surface block that colours it. Everything above
+  the ground is kept block for block in `world.ext.voxels` (`VoxelData`: per-column runs of palette
+  blocks) and drawn by `render/voxels.ts` as its own compact chunk mesh; that renderer also swaps in a
+  wider zoom range. A column is `built` (drawn while the tile's structure stands), `growth` (while the
+  tile has flora) or a `fixture`, so powers, fire and war remove real buildings and trees. In a block
+  world the renderer draws no tile models, flora, road decals or resource markers.
+  **Tile-data places (the fallback without the Arnis bridge, 4 m and up):** `earth/place.ts` builds from
+  OpenStreetMap vector tiles and elevation tiles. Such a place carries two views of its town. For the simulation:
+  `structure` / `road` tile layers, which core passes to `society.placeScenery` — ownerless buildings and
+  roads that nobody simulates until a settlement claims their tiles. For the eye: `world.ext.place.shapes`
+  (`PlaceShapes`) — every building's surveyed outline with its real base and top height (3D-mapped
+  landmarks come as many stacked parts) and every road's centre-line and width. `render/realplace.ts`
+  extrudes and drapes those and suppresses the tile models and road decals they replace; a building part
+  stands while the structure on its `partAnchor` tile stands, so razing tiles (powers, war) removes the
+  real building. Never convert a footprint into per-tile building models. `world.ext.place` also holds
+  street names and house numbers. Real places may start with zero peoples.
 - **Terrain heights:** levels 0..`MAX_HEIGHT` (112) with sea at 24. Express height rules relative to
   `SEA_LEVEL` / `MOUNTAIN_LEVEL`. Old (version 1) saves are rescaled on load in `core/save.ts`.
 - **Tactical battles:** when hostile armies meet, military creates a `Battle` in `world.battles` (types.ts)

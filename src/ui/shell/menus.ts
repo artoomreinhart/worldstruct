@@ -1,16 +1,19 @@
 // Modal menus: main, new world, save, load, help, welcome. Opening any of them pauses the game.
 
 import { ERA_NAMES } from '../../core/constants';
-import { WORLD_SIZES, type NewGameOpts } from '../../core/game';
+import { clampWorldDim, MAX_WORLD_DIM, MIN_WORLD_DIM, suggestTribes, WORLD_SIZES, type NewGameOpts } from '../../core/game';
+import { BUILTIN_MAPS } from '../../core/maps';
 import type { SaveMeta } from '../../core/save';
 import { formatDate } from '../../core/util';
 import { h } from '../dom';
+import { buildEarthMenu } from './earthmenu';
 import type { Hud, MenuKind, MenusApi } from './env';
 
-const PARENT: Partial<Record<MenuKind, MenuKind>> = { newworld: 'main', save: 'main', load: 'main', help: 'main' };
+const PARENT: Partial<Record<MenuKind, MenuKind>> = { newworld: 'main', earth: 'main', save: 'main', load: 'main', help: 'main' };
 const TITLES: Record<MenuKind, string> = {
   main: 'Worldstruct',
   newworld: 'New World',
+  earth: 'The Real Earth',
   save: 'Save Game',
   load: 'Load Game',
   help: 'How to Play',
@@ -66,6 +69,8 @@ export function createMenus(hud: Hud): MenusApi & { welcomeIfFirstRun(): void } 
         return buildMain(body);
       case 'newworld':
         return buildNewWorld(body);
+      case 'earth':
+        return buildEarthMenu(body, hud, { close: () => api.close(), restoreSpeed: () => api.restoreSpeed(), toast });
       case 'save':
         return buildSaves(body, 'save');
       case 'load':
@@ -130,6 +135,7 @@ export function createMenus(hud: Hud): MenusApi & { welcomeIfFirstRun(): void } 
         { class: 'ws-menu-list' },
         item('Resume', '▶', () => api.close(), true),
         item('New World', '🌍', () => show('newworld')),
+        item('Real Earth', '🌐', () => show('earth')),
         item('Save', '💾', () => show('save')),
         item('Load', '📂', () => show('load')),
         item('Help', '❓', () => show('help')),
@@ -139,12 +145,14 @@ export function createMenus(hud: Hud): MenusApi & { welcomeIfFirstRun(): void } 
 
   // ------------------------------------------------------------------ new world
   function buildNewWorld(body: HTMLElement): void {
-    type SizeKey = keyof typeof WORLD_SIZES;
+    type SizeKey = keyof typeof WORLD_SIZES | 'custom';
     type Layout = 'continents' | 'pangaea' | 'archipelago';
     const st = {
       name: world.name || 'Terra Nova',
       seed: Math.floor(Math.random() * 2 ** 31),
       size: 'medium' as SizeKey,
+      width: WORLD_SIZES.medium.width as number,
+      height: WORLD_SIZES.medium.height as number,
       layout: 'continents' as Layout,
       temperature: 0,
       moisture: 0,
@@ -189,23 +197,61 @@ export function createMenus(hud: Hud): MenusApi & { welcomeIfFirstRun(): void } 
       return wrap;
     };
 
-    const tribesIn = h('input', { class: 'ws-input ws-input-num', attrs: { type: 'number', min: '1', max: '40', step: '1', value: String(st.tribes) } });
+    const tribesIn = h('input', { class: 'ws-input ws-input-num', attrs: { type: 'number', min: '1', max: '200', step: '1', value: String(st.tribes) } });
     tribesIn.addEventListener('input', () => {
       st.tribesTouched = true;
-      st.tribes = Math.max(1, Math.min(40, Math.floor(Number(tribesIn.value) || 1)));
+      st.tribes = Math.max(1, Math.min(200, Math.floor(Number(tribesIn.value) || 1)));
     });
 
+    // Any size from MIN_WORLD_DIM to MAX_WORLD_DIM per side: typing in the boxes switches to "Custom".
+    const dimIn = (get: () => number): HTMLInputElement =>
+      h('input', { class: 'ws-input ws-input-num', attrs: { type: 'number', min: String(MIN_WORLD_DIM), max: String(MAX_WORLD_DIM), step: '16', value: String(get()) } }) as HTMLInputElement;
+    const widthIn = dimIn(() => st.width);
+    const heightIn = dimIn(() => st.height);
+    const sizeNote = h('div', { class: 'ws-dim ws-form-note' });
+    const sizeChanged = (): void => {
+      if (!st.tribesTouched) {
+        st.tribes = st.size === 'custom' ? suggestTribes(st.width, st.height) : WORLD_SIZES[st.size].tribes;
+        tribesIn.value = String(st.tribes);
+      }
+      const big = st.width * st.height > WORLD_SIZES.large.width * WORLD_SIZES.large.height;
+      sizeNote.textContent = big
+        ? 'Bigger than Large: takes longer to create, and the simulation slows down as the world fills with people.'
+        : `Any size from ${MIN_WORLD_DIM} to ${MAX_WORLD_DIM} tiles per side.`;
+    };
+    const customDim = (): void => {
+      // read while typing, tidy the boxes up when the player leaves them
+      st.width = clampWorldDim(Number(widthIn.value));
+      st.height = clampWorldDim(Number(heightIn.value));
+      st.size = 'custom';
+      (sizeSeg as any)._sync();
+      sizeChanged();
+    };
+    for (const el of [widthIn, heightIn]) {
+      el.addEventListener('input', customDim);
+      el.addEventListener('change', () => {
+        widthIn.value = String(st.width);
+        heightIn.value = String(st.height);
+      });
+    }
     const sizeSeg = seg<SizeKey>(
-      (Object.keys(WORLD_SIZES) as SizeKey[]).map((k) => [k, k[0].toUpperCase() + k.slice(1), `${WORLD_SIZES[k].width}×${WORLD_SIZES[k].height}`]),
+      [
+        ...(Object.keys(WORLD_SIZES) as Array<keyof typeof WORLD_SIZES>).map((k): [SizeKey, string, string] => [k, k[0].toUpperCase() + k.slice(1), `${WORLD_SIZES[k].width}×${WORLD_SIZES[k].height}`]),
+        ['custom', 'Custom', 'your own'],
+      ],
       () => st.size,
       (v) => {
         st.size = v;
-        if (!st.tribesTouched) {
-          st.tribes = WORLD_SIZES[v].tribes;
-          tribesIn.value = String(st.tribes);
+        if (v !== 'custom') {
+          st.width = WORLD_SIZES[v].width;
+          st.height = WORLD_SIZES[v].height;
+          widthIn.value = String(st.width);
+          heightIn.value = String(st.height);
         }
+        sizeChanged();
       },
     );
+    sizeChanged();
     const layoutSeg = seg<Layout>(
       [
         ['continents', 'Continents'],
@@ -238,11 +284,10 @@ export function createMenus(hud: Hud): MenusApi & { welcomeIfFirstRun(): void } 
 
     const create = h('button', { class: 'ws-btn ws-menu-item is-primary', text: 'Create World' });
     create.addEventListener('click', () => {
-      const dims = WORLD_SIZES[st.size];
       const opts: NewGameOpts = {
         seed: st.seed,
-        width: dims.width,
-        height: dims.height,
+        width: st.width,
+        height: st.height,
         tribes: st.tribes,
         name: st.name.trim() || 'Terra Nova',
         sandbox: st.sandbox,
@@ -265,6 +310,7 @@ export function createMenus(hud: Hud): MenusApi & { welcomeIfFirstRun(): void } 
         row('Name', nameIn),
         row('Seed', seedIn, dice),
         row('Size', sizeSeg),
+        row('Width × height', widthIn, h('span', { class: 'ws-dim', text: '×' }), heightIn, sizeNote),
         row('Layout', layoutSeg),
         row('Starting age', eraIn),
         row('Temperature', slider(-1, 1, 0.05, () => st.temperature, (v) => (st.temperature = v), (v) => climate(v, 'Cold', 'Temperate', 'Hot'))),
@@ -359,6 +405,35 @@ export function createMenus(hud: Hud): MenusApi & { welcomeIfFirstRun(): void } 
       );
       body.append(h('div', { class: 'ws-save-new' }, nameIn, saveBtn));
     }
+    if (mode === 'load') {
+      // the built-in worlds are always here and cannot be deleted
+      const pinned = BUILTIN_MAPS.map((map) => {
+        const play = h('button', { class: 'ws-btn is-primary', text: 'Load' });
+        play.addEventListener('click', () => {
+          play.textContent = 'Loading…';
+          hud.tools.arm(null);
+          api.restoreSpeed();
+          app.newGameOnMap(map.id).catch((err) => {
+            console.error('[load] map failed', err);
+            play.textContent = 'Load';
+            app.setSpeed(0);
+            toast('Could not load that map.', 'bad');
+          });
+        });
+        return h(
+          'div',
+          { class: 'ws-save-row' },
+          h(
+            'div',
+            { class: 'ws-save-info' },
+            h('div', { class: 'ws-save-title', text: `📌 ${map.name}` }),
+            h('div', { class: 'ws-dim ws-save-meta', text: `Built-in world · ${map.width}×${map.height} · a fresh history every time` }),
+          ),
+          play,
+        );
+      });
+      body.append(h('div', { class: 'ws-save-list ws-save-pinned' }, ...pinned));
+    }
     body.append(list);
 
     async function refresh(): Promise<void> {
@@ -414,7 +489,7 @@ export function createMenus(hud: Hud): MenusApi & { welcomeIfFirstRun(): void } 
           [['Q', 'E'], 'Rotate the view'],
           [['Left-click'], 'Select, or use the armed power'],
           [['Space'], 'Pause / resume'],
-          [['1', '2', '3', '4'], 'Simulation speed'],
+          [['1', '…', '7'], 'Simulation speed (7 = maximum)'],
           [['M'], 'Cycle map mode (terrain, political, culture, ...)'],
           [['L'], 'Open the ledger'],
           [['[', ']'], 'Smaller / larger brush'],

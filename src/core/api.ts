@@ -6,6 +6,7 @@
 
 import type { Rng } from './rng';
 import type { EventBus } from './events';
+import type { TerrainData } from './terrain';
 import type {
   Army,
   CasusBelli,
@@ -149,6 +150,11 @@ export interface WorldgenOpts {
   temperature?: number;
   /** -1 dry .. 1 wet world */
   moisture?: number;
+  /**
+   * Use this ready-made terrain (the Earth map, a real place) instead of generating one. Its size must
+   * match the world's; every other option is ignored.
+   */
+  terrain?: TerrainData;
 }
 
 export interface WorldgenApi {
@@ -206,6 +212,12 @@ export interface SocietyApi {
   nearestSettlement(x: number, y: number, maxDist: number): Settlement | null;
   /** Place a specific structure for a settlement on the best free tile it owns. Returns tile index or -1. */
   build(settlementId: Id, structure: number, level?: number): number;
+  /**
+   * Stand ownerless buildings and roads on a fresh world (a real place's streets and houses), before
+   * any people arrive. Layers are indexed like the world's; water tiles are skipped. Whoever later
+   * claims a tile inherits what stands on it.
+   */
+  placeScenery(layers: { structure?: Uint8Array; structureVariant?: Uint8Array; road?: Uint8Array }): void;
 }
 
 // ---------------------------------------------------------------------------

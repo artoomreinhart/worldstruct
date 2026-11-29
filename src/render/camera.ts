@@ -14,9 +14,9 @@ export const CP = Math.cos(PITCH);
 /** Height of the plane the look-at point sits on. */
 export const REF_Y = SEA_LEVEL * HEIGHT_STEP + 0.6;
 // far enough back that the near plane never cuts the corner of the largest map
-export const CAM_DIST = 600;
+export const CAM_DIST = 1100;
 export const CAM_NEAR = 1;
-export const CAM_FAR = 1300;
+export const CAM_FAR = 2400;
 const PAN_SPEED_ART = 150; // art px / s
 
 export interface GroundPt {
@@ -28,6 +28,8 @@ export class CameraRig {
   x = 0;
   y = 0;
   zoomIdx = DEFAULT_ZOOM;
+  /** Art pixels per tile at each zoom step. Block worlds (one tile = one metre) swap in a wider range. */
+  levels: readonly number[] = ZOOM_LEVELS;
   rotTarget = 0;
   rotAnim = 0;
   mapW = 1;
@@ -61,7 +63,7 @@ export class CameraRig {
   planeYAt: (clientX: number, clientY: number) => number = () => REF_Y;
 
   get zoom(): number {
-    return ZOOM_LEVELS[this.zoomIdx];
+    return this.levels[this.zoomIdx];
   }
   /** Art pixels per render unit. */
   get ppu(): number {
@@ -89,7 +91,7 @@ export class CameraRig {
   }
 
   setZoom(idx: number): void {
-    this.zoomIdx = Math.max(0, Math.min(ZOOM_LEVELS.length - 1, Math.round(idx)));
+    this.zoomIdx = Math.max(0, Math.min(this.levels.length - 1, Math.round(idx)));
   }
 
   setRotation(r: number): void {
@@ -333,7 +335,7 @@ export class CameraRig {
 
   /** Zoom one level in (+1) / out (-1), keeping the point under the cursor fixed. */
   zoomAt(dir: number, clientX?: number, clientY?: number): void {
-    const next = Math.max(0, Math.min(ZOOM_LEVELS.length - 1, this.zoomIdx + dir));
+    const next = Math.max(0, Math.min(this.levels.length - 1, this.zoomIdx + dir));
     if (next === this.zoomIdx) return;
     const cv = this.canvasEl;
     if (cv && clientX !== undefined && clientY !== undefined) {

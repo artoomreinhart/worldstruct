@@ -1,5 +1,5 @@
 // Dev aids: on-screen error overlay and URL-param driven states for screenshots.
-//   ?ui=menu|newworld|save|load|help|welcome|ledger   &tab=<ledger tab>
+//   ?ui=menu|newworld|earth|save|load|help|welcome|ledger   &tab=<ledger tab>
 //   ?power=<power id>   ?select=settlement|realm|army|unit|character|tile   ?toast=1   ?nowelcome=1
 
 import type { Hud } from './env';
@@ -80,7 +80,7 @@ export function applyDevParams(hud: Hud, openLedgerTab: (tab?: string) => void):
     any = true;
     const kind = ui === 'menu' ? 'main' : ui;
     if (ui === 'ledger') openLedgerTab(q.get('tab') ?? undefined);
-    else if (['main', 'newworld', 'save', 'load', 'help', 'welcome'].includes(kind)) hud.menus.open(kind as any);
+    else if (['main', 'newworld', 'earth', 'save', 'load', 'help', 'welcome'].includes(kind)) hud.menus.open(kind as any);
   }
   if (q.get('savetest') === 'fake' || q.get('savetest') === 'fakesave') {
     any = true;

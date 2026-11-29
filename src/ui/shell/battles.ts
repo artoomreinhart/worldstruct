@@ -325,7 +325,7 @@ export function createBattles(hud: Hud, toasts: Toasts): BattlesApi {
   const speedDefs: Array<{ tps: number | null; label: string; tip: string }> = [
     { tps: WATCH_TPS, label: '.75/s', tip: `Slow motion: ${WATCH_TPS} days per second` },
     { tps: 2, label: '2/s', tip: 'Faster: 2 days per second' },
-    { tps: null, label: 'Normal', tip: 'Back to the normal game speed (use the speed keys 1-4)' },
+    { tps: null, label: 'Normal', tip: 'Back to the normal game speed (use the speed keys 1-7)' },
   ];
   const speedBtns = speedDefs.map((d) => {
     const b = h('button', { class: 'ws-btn ws-wb-speed', text: d.label, on: { click: () => setWatchTps(d.tps) } });

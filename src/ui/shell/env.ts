@@ -5,7 +5,7 @@ import type { App } from '../../core/app';
 import type { TilePos, World } from '../../core/types';
 import type { UiShell } from '../contract';
 
-export type MenuKind = 'main' | 'newworld' | 'save' | 'load' | 'help' | 'welcome';
+export type MenuKind = 'main' | 'newworld' | 'earth' | 'save' | 'load' | 'help' | 'welcome';
 
 export interface ToolsApi {
   armed(): string | null;

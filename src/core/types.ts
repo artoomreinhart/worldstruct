@@ -92,7 +92,19 @@ export interface World {
 
   /** Module-private persistent state keyed by module name (must be save-friendly plain data). */
   ext: Record<string, any>;
+
+  /** Set when the map is a piece of the real Earth; absent on invented worlds. See core/terrain.ts. */
+  geo?: GeoRef;
 }
+
+/**
+ * How a real-Earth map lies on the globe. `miller`: the whole planet in Miller cylindrical projection,
+ * `lon0` at the centre column, from `latN` at the top row to `latS` at the bottom. `local`: a real place
+ * around (lat, lon) at a fixed ground distance per tile, north up.
+ */
+export type GeoRef =
+  | { kind: 'miller'; lon0: number; latN: number; latS: number; attribution?: string }
+  | { kind: 'local'; lat: number; lon: number; metersPerTile: number; label?: string; attribution?: string };
 
 export interface DivineState {
   /** Current divine power (the god-player's mana), spent by powers. */

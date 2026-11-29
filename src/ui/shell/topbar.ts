@@ -16,8 +16,12 @@ export interface Topbar {
 }
 
 const SEASONS = ['🌱 Spring', '☀️ Summer', '🍂 Autumn', '❄️ Winter'];
-const SPEED_LABELS = ['❚❚', '▶', '▶▶', '▶▶▶', '▶▶▶▶'];
-const SPEED_NAMES = ['Paused', 'Slow', 'Normal', 'Fast', 'Fastest'];
+const SPEED_LABELS = ['❚❚', '▶', '▶▶', '▶▶▶', '▶▶▶▶', '1y/s', '3y/s', 'MAX'];
+const SPEED_NAMES = ['Paused', 'Slow', 'Normal', 'Fast', 'Faster', 'A year a second', 'Three years a second', 'Maximum'];
+const speedTip = (i: number): string =>
+  SPEEDS[i] === Infinity
+    ? `${SPEED_NAMES[i]}: as fast as your computer can simulate  (${i})`
+    : `${SPEED_NAMES[i]}: ${SPEEDS[i]} days per second${SPEEDS[i] > 150 ? ', if your computer keeps up' : ''}  (${i})`;
 
 const MAP_MODES: Array<{ mode: MapMode; icon: string; label: string; desc: string }> = [
   { mode: 'terrain', icon: '⛰️', label: 'Terrain', desc: 'Natural terrain and biomes' },
@@ -42,7 +46,7 @@ export function createTopbar(hud: Hud): Topbar {
 
   const speedBtns = SPEED_LABELS.map((label, i) => {
     const b = h('button', { class: 'ws-btn ws-speed', text: label, on: { click: () => setSpeed(i) } });
-    shell.tooltip(b, i === 0 ? 'Pause  (Space)' : `${SPEED_NAMES[i]}: ${SPEEDS[i]} days per second  (${i})`);
+    shell.tooltip(b, i === 0 ? 'Pause  (Space)' : speedTip(i));
     return b;
   });
   const speeds = h('div', { class: 'ws-tb-speeds' }, speedBtns);

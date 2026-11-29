@@ -143,5 +143,9 @@ export const BATTLE_STEPS_PER_DAY = 6;
 /** Ticks per second while the player is watching a battle in slow motion. */
 export const WATCH_TPS = 0.75;
 
-/** Simulation speeds in ticks (days) per real second; index 0 = paused. */
-export const SPEEDS = [0, 3, 12, 45, 150] as const;
+/**
+ * Simulation speeds in ticks (days) per real second; index 0 = paused. The last one is "as fast as this
+ * machine can simulate". Speeds above 150 give the simulation a larger share of each frame, so the
+ * picture updates less smoothly.
+ */
+export const SPEEDS = [0, 3, 12, 45, 150, 360, 1080, Infinity] as const;

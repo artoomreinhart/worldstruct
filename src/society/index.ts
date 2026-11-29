@@ -1,7 +1,8 @@
 // Society module: settlements, population, economy, structures, territory, roads, trade, plague, migration.
 
 import type { Ctx, SocietyApi } from '../core/api';
-import { Structure } from '../core/constants';
+import { Structure, STRUCTURE_NAMES } from '../core/constants';
+import { isWater, markAllDirty } from '../core/grid';
 import { addMod, clamp, dominant, years } from '../core/util';
 import type { Settlement } from '../core/types';
 import { monthlySettlement } from './economy';
@@ -46,6 +47,20 @@ export function install(ctx: Ctx): void {
     build: (id, structure, level = 0) => {
       const s = world.settlements.get(id);
       return s ? buildStructure(S, s, structure, level, true) : -1;
+    },
+    placeScenery(layers) {
+      const n = world.width * world.height_;
+      for (let i = 0; i < n; i++) {
+        if (isWater(world, i)) continue;
+        const st = layers.structure?.[i] ?? 0;
+        if (st > 0 && st < STRUCTURE_NAMES.length) {
+          world.structure[i] = st;
+          world.structureVariant[i] = Math.min(3, layers.structureVariant?.[i] ?? 0);
+        }
+        const rd = layers.road?.[i] ?? 0;
+        if (rd > 0) world.road[i] = Math.min(2, rd);
+      }
+      markAllDirty(world);
     },
   };
   ctx.api.society = api;

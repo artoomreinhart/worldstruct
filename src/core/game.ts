@@ -40,6 +40,15 @@ export const WORLD_SIZES = {
   large: { width: 384, height: 256, tribes: 36 },
 } as const;
 
+/** Custom worlds may be any size between these (tiles per side). */
+export const MIN_WORLD_DIM = 64;
+export const MAX_WORLD_DIM = 1024;
+export const clampWorldDim = (v: number): number =>
+  Math.max(MIN_WORLD_DIM, Math.min(MAX_WORLD_DIM, Math.round(Number.isFinite(v) ? v : WORLD_SIZES.medium.width)));
+/** A sensible number of starting peoples for a map: the presets' density, capped so the sim stays playable. */
+export const suggestTribes = (width: number, height: number): number =>
+  Math.max(2, Math.min(80, Math.round((width * height) / 2300)));
+
 export function createGame(world: World, modules: ModuleInstall[]): Game {
   const systems: System[] = [];
   const events = new EventBus();
@@ -104,14 +113,22 @@ export function createGame(world: World, modules: ModuleInstall[]): Game {
 
 /** Generate a fresh world, seed it with tribes and announce it. */
 export function newGame(opts: NewGameOpts, modules: ModuleInstall[]): Game {
-  const world = createEmptyWorld(opts.seed, opts.width, opts.height, opts.name);
+  // ready-made terrain (the Earth map, a real place) brings its own size
+  const terrain = opts.worldgen?.terrain;
+  const width = terrain ? terrain.width : clampWorldDim(opts.width);
+  const height = terrain ? terrain.rows : clampWorldDim(opts.height);
+  const world = createEmptyWorld(opts.seed, width, height, opts.name);
   world.divine.sandbox = !!opts.sandbox;
+  if (terrain?.geo) world.geo = { ...terrain.geo, attribution: terrain.attribution };
+  if (terrain?.labels) world.ext.place = terrain.labels;
+  if (terrain?.voxels) world.ext.voxels = terrain.voxels;
   const game = createGame(world, modules);
   const { ctx } = game;
   ctx.api.worldgen.generate(world, opts.worldgen);
+  if (terrain?.structure || terrain?.road) ctx.api.society.placeScenery(terrain);
   markAllDirty(world);
-  const minDist = Math.max(8, Math.floor(Math.sqrt((opts.width * opts.height) / Math.max(1, opts.tribes)) * 0.55));
-  const sites = ctx.api.worldgen.findSpawnSites(opts.tribes, minDist) ?? [];
+  const minDist = Math.max(8, Math.floor(Math.sqrt((world.width * world.height_) / Math.max(1, opts.tribes)) * 0.55));
+  const sites = opts.tribes > 0 ? (ctx.api.worldgen.findSpawnSites(opts.tribes, minDist) ?? []) : [];
   const startEra = Math.max(0, Math.min(MAX_ERA, Math.floor(opts.startEra ?? 0)));
   for (const site of sites) {
     // advanced peoples arrive in greater numbers
@@ -121,7 +138,7 @@ export function newGame(opts: NewGameOpts, modules: ModuleInstall[]): Game {
   ctx.chronicle({
     category: 'divine',
     importance: 3,
-    text: `The world of ${world.name} takes shape, and ${world.settlements.size} peoples awaken upon it.`,
+    text: world.settlements.size > 0 ? `The world of ${world.name} takes shape, and ${world.settlements.size} peoples awaken upon it.` : `The world of ${world.name} takes shape, silent and waiting.`,
   });
   ctx.events.emit('worldReady', {});
   return game;
