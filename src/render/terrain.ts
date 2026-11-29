@@ -21,6 +21,8 @@ import {
 } from './palette';
 
 export const BASE_Y = -1.0;
+/** Height factor for buildings standing on an active battlefield. */
+const BATTLE_SQUASH = 0.14;
 const WATER_DROP = 0.05;
 const LAKE_DEPTH = 0.16;
 
@@ -36,6 +38,8 @@ export interface TileInfo {
   pop: number;
   unrest: number;
   style: ArchStyle;
+  /** Tech age of the dominant culture: picks the era look of buildings. */
+  age: number;
   capital: boolean;
 }
 
@@ -44,6 +48,8 @@ export interface BuildEnv {
   lib: ModelLibrary;
   mode: MapMode;
   info(settlementId: number): TileInfo | null;
+  /** True on an active battlefield: scenery is hidden and buildings drawn low so the armies can be seen. */
+  cleared?(x: number, y: number): boolean;
 }
 
 export interface ChunkGeo {
@@ -211,6 +217,19 @@ const ROAD_DIRT = hexRGB(0xb09468);
 const ROAD_EDGE = hexRGB(0x8f7650);
 const ROAD_STONE = hexRGB(0xaaa597);
 const ROAD_STONE_EDGE = hexRGB(0x777267);
+/** Road surfaces of settled land by tech age 1..5; `line` is the centre marking. */
+interface EraRoad { body: RGB; edge: RGB; line: RGB | null; dashed: boolean }
+const eraRoad = (body: number, edge: number, line: number | null = null, dashed = false): EraRoad => ({
+  body: hexRGB(body), edge: hexRGB(edge), line: line === null ? null : hexRGB(line), dashed,
+});
+const ERA_ROADS: EraRoad[] = [
+  eraRoad(0x91897d, 0x59524a), // industrial cobbles
+  eraRoad(0x4b4e55, 0xaaa89c, 0xecd24c, true), // modern asphalt
+  eraRoad(0x39404b, 0xccd6de, 0xf2f6f8, true), // information-age highway
+  eraRoad(0xc6d4ca, 0x34a29c, 0x6cf4dc), // fusion composite with a guide light
+  eraRoad(0x282a4c, 0x9a54f0, 0x54e0ff), // stellar maglev
+];
+const COBBLE_SPECK = hexRGB(0x6f685e);
 const SCORCH = hexRGB(0x2e2420);
 
 const DX4 = [1, -1, 0, 0];
@@ -225,6 +244,8 @@ const bakeRot = [
 ];
 
 interface BakeOpts {
+  /** Extra vertical scale (default 1). */
+  squash?: number;
   ox: number;
   oy: number;
   oz: number;
@@ -257,7 +278,7 @@ function bake(m: Mesh3, g: THREE.BufferGeometry, o: BakeOpts): void {
     const y = pa.getY(vi);
     const z = pa.getZ(vi);
     P.a[P.n++] = (R[0] * x + R[1] * z) * s + o.ox;
-    P.a[P.n++] = y * s + o.oy;
+    P.a[P.n++] = y * s * (o.squash ?? 1) + o.oy;
     P.a[P.n++] = (R[2] * x + R[3] * z) * s + o.oz;
     const nx = na.getX(vi);
     const nz = na.getZ(vi);
@@ -458,7 +479,8 @@ export function buildChunk(env: BuildEnv, cx: number, cy: number): ChunkGeo {
         let depth = 0;
         const par = hash2(x * 4 + d, y, 3);
         while (yy > lo + 1e-4) {
-          const lvl = Math.floor(yy / HS - 1e-4);
+          // one strata band spans two height levels, which also halves the geometry on tall cliffs
+          const lvl = Math.floor(yy / (HS * 2) - 1e-4) * 2;
           const yb = Math.max(lo, lvl * HS);
           const c = sideColor(biome, lvl, depth, par);
           T.quad(ex - tx, yy, ez - tz, ex + tx, yy, ez + tz, ex + tx, yb, ez + tz, ex - tx, yb, ez - tz, DX4[d], 0, DZ4[d], c);
@@ -471,7 +493,8 @@ export function buildChunk(env: BuildEnv, cx: number, cy: number): ChunkGeo {
       if (water) {
         const sy = surfaceY(w, i);
         const lake = biome === Biome.Lake;
-        const depth = lake ? Math.max(1, SEA_LEVEL - h) : biome === Biome.Coast ? 1 : Math.max(2, SEA_LEVEL - h);
+        // the water shader's colour bands run over depth 1..8; the sea itself is about 3x deeper
+        const depth = lake ? Math.max(1, (SEA_LEVEL - h) / 3) : biome === Biome.Coast ? 1 : Math.max(2, (SEA_LEVEL - h) / 2.6);
         let e0 = 0, e1 = 0, e2 = 0, e3 = 0;
         const land = (xx: number, yy2: number): number =>
           xx >= 0 && yy2 >= 0 && xx < W && yy2 < H && w.biome[yy2 * W + xx] > Biome.Lake ? 1 : 0;
@@ -519,8 +542,12 @@ export function buildChunk(env: BuildEnv, cx: number, cy: number): ChunkGeo {
       if (rd > 0) {
         const hwd = rd === 1 ? 0.1 : 0.17;
         const yd = fy + 0.01;
-        const body = rd === 1 ? ROAD_DIRT : ROAD_STONE;
-        const edge = rd === 1 ? ROAD_EDGE : ROAD_STONE_EDGE;
+        // roads on settled land follow the owner's tech age; open country keeps dirt and stone
+        const age = info?.age ?? 0;
+        const era = age > 0 ? ERA_ROADS[Math.min(ERA_ROADS.length, age) - 1] : null;
+        const body = era ? era.body : rd === 1 ? ROAD_DIRT : ROAD_STONE;
+        const edge = era ? era.edge : rd === 1 ? ROAD_EDGE : ROAD_STONE_EDGE;
+        const arms: number[] = []; // dx, dy of each connected direction, for the centre marking
         const hasRoad = (nx: number, ny: number): boolean => {
           if (nx < 0 || ny < 0 || nx >= W || ny >= H) return false;
           const j = ny * W + nx;
@@ -530,6 +557,7 @@ export function buildChunk(env: BuildEnv, cx: number, cy: number): ChunkGeo {
         for (let d = 0; d < 4; d++) {
           if (hasRoad(x + DX4[d], y + DZ4[d])) {
             orth++;
+            arms.push(DX4[d], DZ4[d]);
             T.strip(x, y, x + DX4[d] * 0.5, y + DZ4[d] * 0.5, hwd + 0.035, yd, edge);
           }
         }
@@ -541,6 +569,7 @@ export function buildChunk(env: BuildEnv, cx: number, cy: number): ChunkGeo {
             if (w.road[ny * W + nx] > 0 && !hasRoad(x + dx, y) && !hasRoad(x, y + dz)) {
               T.strip(x, y, x + dx * 0.5, y + dz * 0.5, hwd + 0.03, yd, edge);
               orth++;
+              arms.push(dx, dz);
             }
           }
         }
@@ -558,6 +587,19 @@ export function buildChunk(env: BuildEnv, cx: number, cy: number): ChunkGeo {
           }
         }
         T.flat(x - hwd, y - hwd, x + hwd, y + hwd, yd + 0.004, body);
+        if (era?.line) {
+          const from = era.dashed ? 0.12 : 0;
+          const to = era.dashed ? 0.36 : 0.5;
+          for (let a = 0; a < arms.length; a += 2) {
+            T.strip(x + arms[a] * from, y + arms[a + 1] * from, x + arms[a] * to, y + arms[a + 1] * to, 0.022, yd + 0.008, era.line);
+          }
+        } else if (age === 1) {
+          for (let k = 0; k < 4; k++) {
+            const ox = (hash2(x, y, 90 + k) - 0.5) * hwd * 1.4;
+            const oz = (hash2(x, y, 94 + k) - 0.5) * hwd * 1.4;
+            T.flat(x + ox - 0.03, y + oz - 0.03, x + ox + 0.03, y + oz + 0.03, yd + 0.008, COBBLE_SPECK);
+          }
+        }
       }
       if (st === Structure.Farm) {
         const along = hash2(x, y, 9) < 0.5;
@@ -610,6 +652,7 @@ export function buildChunk(env: BuildEnv, cx: number, cy: number): ChunkGeo {
 
       // ------------------------------------------------ decor (merged)
       const roadHere = rd > 0;
+      const cleared = env.cleared?.(x, y) ?? false;
       if (st !== 0) {
         const kind = STRUCT_KIND[st];
         if (kind) {
@@ -621,22 +664,23 @@ export function buildChunk(env: BuildEnv, cx: number, cy: number): ChunkGeo {
           const geo = env.lib.get({
             kind,
             style: info?.style ?? 'timber',
+            age: info?.age ?? 0,
             level: w.structureVariant[i],
             variant: (hash2(x, y, 5) * 1024) | 0,
           });
           bake(D, geo, {
-            ox: x, oy: fy, oz: y, rot: 0, scale: 1,
+            ox: x, oy: fy, oz: y, rot: 0, scale: 1, squash: cleared ? BATTLE_SQUASH : 1,
             tint: [s2l(tint[0]), s2l(tint[1]), s2l(tint[2])], bright: burning ? 0.45 : 1, sat: natural ? 1 : 0.9,
           });
-          if (st === Structure.Palace && info?.capital) {
+          if (st === Structure.Palace && info?.capital && !cleared) {
             const bt = info.realm;
-            bake(D, env.lib.get({ kind: 'banner', style: info.style }), {
+            bake(D, env.lib.get({ kind: 'banner', style: info.style, age: info.age }), {
               ox: x + 0.36, oy: fy, oz: y + 0.36, rot: 0, scale: 1,
               tint: [s2l(bt[0]), s2l(bt[1]), s2l(bt[2])], bright: 1, sat: 1,
             });
           }
         }
-      } else if (!roadHere) {
+      } else if (!roadHere && !cleared) {
         const fl = w.flora[i];
         let n = 0;
         const rp = hash2(x, y, 11);
@@ -692,4 +736,4 @@ export function buildChunk(env: BuildEnv, cx: number, cy: number): ChunkGeo {
   return { terrain, decor, water, fires };
 }
 
-export const MAX_Y = MAX_HEIGHT * HS + 1.8;
+export const MAX_Y = MAX_HEIGHT * HS + 4;

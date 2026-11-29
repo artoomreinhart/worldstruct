@@ -1,5 +1,6 @@
 // Generic save/load: World is plain data + Maps + Sets + typed arrays, tagged during JSON encoding.
 
+import { MAX_HEIGHT, MOUNTAIN_LEVEL, SEA_LEVEL, SNOW_LEVEL } from './constants';
 import { markAllDirty } from './grid';
 import type { World } from './types';
 import { SAVE_VERSION } from './world';
@@ -65,6 +66,22 @@ export function serializeWorld(world: World): string {
   });
 }
 
+/**
+ * Version 1 worlds used a shallower height scale (sea 8, mountains 20, snow 25, max 31). Stretch their
+ * terrain onto the current one so coastlines, mountains and snow caps stay where they were.
+ */
+function upgradeHeights(world: World): void {
+  const from = [0, 8, 20, 25, 31];
+  const to = [0, SEA_LEVEL, MOUNTAIN_LEVEL, SNOW_LEVEL, MAX_HEIGHT - 12];
+  for (let i = 0; i < world.height.length; i++) {
+    const h = world.height[i];
+    let k = 0;
+    while (k < from.length - 2 && h >= from[k + 1]) k++;
+    world.height[i] = Math.round(to[k] + ((h - from[k]) * (to[k + 1] - to[k])) / (from[k + 1] - from[k]));
+  }
+  world.saveVersion = 2;
+}
+
 export function deserializeWorld(json: string): World {
   const world = JSON.parse(json, (_key, value) => {
     if (value && typeof value === 'object' && typeof value.$t === 'string') {
@@ -79,6 +96,7 @@ export function deserializeWorld(json: string): World {
     }
     return value;
   }) as World;
+  if (world.saveVersion === 1) upgradeHeights(world);
   if (world.saveVersion !== SAVE_VERSION) throw new Error(`Unsupported save version ${world.saveVersion}`);
   world.battles ??= new Map(); // saves from before tactical battles
   world.dirtyChunks = new Set();

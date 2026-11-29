@@ -1,8 +1,9 @@
 // Headless simulation run for smoke-testing and balance checks:
-//   npm run sim -- --years 200 --seed 42 --size small [--save-roundtrip]
+//   npm run sim -- --years 200 --seed 42 --size small [--era 6] [--save-roundtrip]
+// --era N starts every people in era N (index into ERA_NAMES, 0 = Stone Age .. 10 = Stellar Age).
 // Prints a per-period summary and exits non-zero if any system threw.
 
-import { DAYS_PER_YEAR } from '../src/core/constants';
+import { DAYS_PER_YEAR, ERA_NAMES, MAX_ERA } from '../src/core/constants';
 import { loadGame, newGame, WORLD_SIZES } from '../src/core/game';
 import { deserializeWorld, serializeWorld } from '../src/core/save';
 import { activeWars, isAlive, isRealmAlive, realmPop, realmSettlements } from '../src/core/util';
@@ -19,12 +20,17 @@ const size = arg('size', 'small') as keyof typeof WORLD_SIZES;
 const every = Number(arg('every', '25'));
 const roundtrip = process.argv.includes('--save-roundtrip');
 const quiet = process.argv.includes('--quiet');
+const startEra = Number(arg('era', '0'));
+if (!Number.isInteger(startEra) || startEra < 0 || startEra > MAX_ERA) {
+  console.error(`--era must be a whole number from 0 to ${MAX_ERA}`);
+  process.exit(2);
+}
 
 if (quiet) console.warn = () => {};
 
 const dims = WORLD_SIZES[size];
 const t0 = performance.now();
-let game = newGame({ seed, width: dims.width, height: dims.height, tribes: dims.tribes, name: 'Headless' }, SIM_MODULES);
+let game = newGame({ seed, width: dims.width, height: dims.height, tribes: dims.tribes, name: 'Headless', startEra }, SIM_MODULES);
 console.log(`worldgen + seeding: ${(performance.now() - t0).toFixed(0)} ms`);
 
 function summary(): string {
@@ -41,22 +47,34 @@ function summary(): string {
   let alive = 0;
   for (const c of w.characters.values()) if (isAlive(c)) alive++;
   let cultures = 0;
-  for (const c of w.cultures.values()) if (c.extinctTick === null) cultures++;
+  let topEra = 0;
+  let lowEra = MAX_ERA;
+  for (const c of w.cultures.values()) {
+    if (c.extinctTick !== null) continue;
+    cultures++;
+    topEra = Math.max(topEra, c.era);
+    lowEra = Math.min(lowEra, c.era);
+  }
   let religions = 0;
   for (const r of w.religions.values()) if (r.extinctTick === null) religions++;
   return (
     `Y${String(Math.floor(w.tick / DAYS_PER_YEAR) + 1).padStart(4)} | pop ${String(Math.round(pop)).padStart(7)} | ` +
     `settlements ${String(w.settlements.size).padStart(4)} | realms ${String(realms).padStart(3)} (${independent} indep) | ` +
-    `chars ${String(alive).padStart(5)}/${w.characters.size} | cultures ${cultures} | faiths ${religions} | ` +
+    `chars ${String(alive).padStart(5)}/${w.characters.size} | cultures ${cultures} | eras ${lowEra}-${topEra} (${ERA_NAMES[topEra]}) | faiths ${religions} | ` +
     `wars ${activeWars(w).length}/${w.wars.size} | armies ${w.armies.size} | units ${w.units.size} | ` +
     `chronicle ${w.chronicle.length} | errors ${game.errorCount}`
   );
 }
 
 console.log(summary());
+/** Year in which some people first stood in each era (kept here: the chronicle forgets old entries). */
+const eraFirsts: number[] = [];
 const t1 = performance.now();
 for (let y = 1; y <= years; y++) {
   for (let d = 0; d < DAYS_PER_YEAR; d++) game.step();
+  for (const c of game.world.cultures.values()) {
+    for (let e = startEra + 1; e <= c.era; e++) eraFirsts[e] ??= y;
+  }
   if (y % every === 0 || y === years) console.log(summary());
   if (roundtrip && y === Math.floor(years / 2)) {
     const json = serializeWorld(game.world);
@@ -128,6 +146,9 @@ if (process.argv.includes('--report')) {
     for (const e of notable) console.log(`  Y${yr(e.tick)} [${e.category}] ${e.text}`);
   }
 }
+
+const firsts = ERA_NAMES.flatMap((name, e) => (eraFirsts[e] === undefined ? [] : [`${name} Y${eraFirsts[e]}`]));
+if (firsts.length) console.log(`First into each age: ${firsts.join(' | ')}`);
 
 if (game.errorCount > 0) {
   console.error(`\n${game.errorCount} system errors. First ones:`);

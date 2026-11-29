@@ -1,7 +1,7 @@
 // Armies, units and flames: instanced meshes per model kind/variant, smoothed positions, bobbing, facing.
 
 import * as THREE from 'three';
-import { Biome } from '../core/constants';
+import { Biome, techAgeOfEra } from '../core/constants';
 import type { Army, Unit, World } from '../core/types';
 import type { ModelKind, ModelLibrary } from './contract';
 import { s2l, type RGB } from './palette';
@@ -45,26 +45,27 @@ export class BucketSet {
     private mat: THREE.Material,
   ) {}
 
-  get(kind: ModelKind, variant: number): Bucket {
+  get(kind: ModelKind, variant: number, age = 0): Bucket {
     const v = variant % Math.max(1, this.lib.variants(kind));
-    const key = kindIdx(kind) * 256 + (v & 255);
+    const key = (kindIdx(kind) * 8 + age) * 256 + (v & 255);
     let b = this.map.get(key);
     if (!b) {
-      b = this.make(kind, v, 64);
+      b = this.make(kind, v, 64, age);
       this.map.set(key, b);
       this.list.push(b);
     }
     return b;
   }
 
-  private make(kind: ModelKind, variant: number, cap: number): Bucket {
-    const geo = this.lib.get({ kind, variant, level: 1 });
+  private make(kind: ModelKind, variant: number, cap: number, age: number): Bucket {
+    const geo = this.lib.get({ kind, variant, level: 1, age });
     const mesh = new THREE.InstancedMesh(geo, this.mat, cap);
     mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3);
     mesh.frustumCulled = false;
     mesh.count = 0;
     mesh.userData.kind = kind;
     mesh.userData.variant = variant;
+    mesh.userData.age = age;
     this.group.add(mesh);
     return { mesh, n: 0, cap };
   }
@@ -72,7 +73,7 @@ export class BucketSet {
   private grow(b: Bucket): void {
     const kind = b.mesh.userData.kind as ModelKind;
     const variant = b.mesh.userData.variant as number;
-    const nb = this.make(kind, variant, b.cap * 2);
+    const nb = this.make(kind, variant, b.cap * 2, b.mesh.userData.age as number);
     nb.mesh.instanceMatrix.array.set(b.mesh.instanceMatrix.array as Float32Array);
     (nb.mesh.instanceColor!.array as Float32Array).set(b.mesh.instanceColor!.array as Float32Array);
     this.group.remove(b.mesh);
@@ -265,6 +266,11 @@ export class Movers {
     }
   }
 
+  private ageOfArmy(w: World, a: Army): number {
+    const cultureId = w.realms.get(a.realmId)?.cultureId ?? -1;
+    return techAgeOfEra(w.cultures.get(cultureId)?.era ?? 0);
+  }
+
   private putArmy(a: Army, dt: number, time: number): void {
     const w = this.env.world;
     const s = this.state(this.armies, a.id, a.px, a.py);
@@ -279,14 +285,14 @@ export class Movers {
     const rgb = this.linRealm(a.realmId);
     if (onWater) {
       y += Math.sin(time * 2.2 + a.id) * 0.018;
-      bs.put(bs.get('ship', a.id), x, y, z, -snapped, 1, rgb);
+      bs.put(bs.get('ship', a.id, this.ageOfArmy(w, a)), x, y, z, -snapped, 1, rgb);
       return;
     }
     if (a.state === 'sieging') {
       const tgt = a.targetSettlementId !== null ? w.settlements.get(a.targetSettlementId) : undefined;
       const cx = Math.round(a.x);
       const cy = Math.round(a.y);
-      bs.put(bs.get('siege_camp', a.id), cx, this.heightAt(w, cx, cy), cy, 0, 1, rgb);
+      bs.put(bs.get('siege_camp', a.id, this.ageOfArmy(w, a)), cx, this.heightAt(w, cx, cy), cy, 0, 1, rgb);
       if (tgt) {
         const dx = tgt.x - cx;
         const dy = tgt.y - cy;
@@ -302,7 +308,7 @@ export class Movers {
       y += Math.abs(Math.sin(time * 9 + a.id)) * 0.028;
     }
     const sc = Math.max(0.85, Math.min(1.3, 0.75 + 0.1 * Math.log10(Math.max(10, a.soldiers))));
-    bs.put(bs.get(a.isRebel ? 'army_rebel' : 'army', 0), x, y, z, -snapped, sc, rgb);
+    bs.put(bs.get(a.isRebel ? 'army_rebel' : 'army', 0, this.ageOfArmy(w, a)), x, y, z, -snapped, sc, rgb);
   }
 
   private putUnit(u: Unit, dt: number, time: number): void {
@@ -333,7 +339,9 @@ export class Movers {
     if (u.kind === 'ship' || (water && u.kind !== 'monster')) kind = 'ship';
     if (kind === 'ship') y += Math.sin(time * 2.2 + u.id) * 0.018;
     else if (moved || u.pathIndex < u.path.length) y += Math.abs(Math.sin(time * 9 + u.id * 1.7)) * (u.kind === 'monster' ? 0.02 : 0.025);
-    bs.put(bs.get(kind, kind === 'ship' ? u.id : u.variant), x, y, z, -snapped, 1, rgb);
+    const wildlife = kind === 'herd' || kind === 'predator' || kind === 'monster';
+    const age = wildlife ? 0 : techAgeOfEra(w.cultures.get(u.cultureId ?? -1)?.era ?? 0);
+    bs.put(bs.get(kind, kind === 'ship' ? u.id : u.variant, age), x, y, z, -snapped, 1, rgb);
   }
 
   /** Current smoothed pose for selection rings. */

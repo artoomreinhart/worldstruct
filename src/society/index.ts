@@ -2,9 +2,10 @@
 
 import type { Ctx, SocietyApi } from '../core/api';
 import { Structure } from '../core/constants';
-import { addMod, clamp, years } from '../core/util';
+import { addMod, clamp, dominant, years } from '../core/util';
 import type { Settlement } from '../core/types';
 import { monthlySettlement } from './economy';
+import { developmentEra } from './eras';
 import {
   applyPopLoss,
   damageArea,
@@ -66,6 +67,16 @@ export function install(ctx: Ctx): void {
   });
 
   events.on('worldReady', () => S.rebuild());
+
+  // a world that begins in a later age begins built and provisioned like one (later advances must be earned)
+  events.on('cultureEraAdvanced', ({ cultureId, era }) => {
+    if (world.tick !== 0) return;
+    for (const s of world.settlements.values()) {
+      if (dominant(s.cultures) !== cultureId) continue;
+      s.development = Math.max(s.development, developmentEra(era));
+      s.wealth += era * 60;
+    }
+  });
 
   events.on('settlementTransferred', ({ settlementId, reason }) => {
     const s = world.settlements.get(settlementId);

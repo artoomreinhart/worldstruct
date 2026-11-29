@@ -1,5 +1,6 @@
 // Catalogues: ethos, traditions, innovations and eras with their ModKey effects.
 
+import { ERA_NAMES } from '../core/constants';
 import type { InfoEntry, ModKey } from '../core/api';
 import type { CultureValues, Ethos } from '../core/types';
 
@@ -31,7 +32,7 @@ export interface InnovationDef extends InfoEntry {
   env?: string[];
 }
 
-export const ERA_NAMES = ['Stone Age', 'Bronze Age', 'Iron Age', 'Classical Age', 'Medieval Age', 'Renaissance'] as const;
+export { ERA_NAMES };
 
 export const ETHOS: Record<Ethos, EthosDef> = {
   warlike: {
@@ -175,6 +176,48 @@ export const INNOVATIONS: InnovationDef[] = [
   I('navigation', 5, 'Navigation', '🧭', 'Compass, charts and astrolabe open the oceans.', { navalRange: 0.3, tradeIncome: 0.05, expansionDesire: 0.05 }, { req: ['sailing'], aff: ['seafaring'], env: ['coast'] }),
   I('astronomy', 5, 'Astronomy', '🔭', 'Telescopes and tables map the heavens.', { techSpeed: 0.05, navalRange: 0.05 }, { req: ['mathematics'], aff: ['scholarly', 'spiritual'] }),
   I('standing_armies', 5, 'Standing Armies', '🎖️', 'Professional soldiers drilled year-round.', { armyQuality: 0.08, manpower: 0.05, taxIncome: -0.03 }, { req: ['military_drill'], aff: ['warlike'] }),
+  // ---- eras 6+: the machine ages. Effects here are deliberately small: society scales yields, housing,
+  // health and trade by era directly, and modifiers are capped at 0.8 across all of history.
+  // ---- era 6: Industrial ----
+  I('steam_power', 6, 'Steam Power', '♨️', 'Boilers and pistons do the work of a thousand backs.', { buildSpeed: 0.05, taxIncome: 0.03 }, { req: ['mathematics'], aff: ['scholarly', 'mercantile'] }),
+  I('factories', 6, 'Factories', '🏭', 'Machines gathered under one roof turn out goods by the wagonload.', { taxIncome: 0.05, buildSpeed: 0.04 }, { req: ['steam_power'], aff: ['mercantile'] }),
+  I('railways', 6, 'Railways', '🚂', 'Iron rails carry freight and people faster than any horse.', { tradeIncome: 0.05, expansionDesire: 0.03, assimilationPower: 0.03 }, { req: ['steam_power'] }),
+  I('mechanised_farming', 6, 'Mechanised Farming', '🌾', 'Seed drills and threshing engines multiply every harvest.', { foodYield: 0.04, popGrowth: 0.02 }, { req: ['heavy_plough'], aff: ['communal'], env: ['fertile'] }),
+  I('sanitation', 6, 'Sanitation', '🚰', 'Sewers and clean water banish the old diseases of the city.', { health: 0.07, popGrowth: 0.02 }, { req: ['aqueducts'] }),
+  I('rifled_arms', 6, 'Rifled Arms', '🔫', 'Grooved barrels and breech loaders reach across the whole field.', { armyQuality: 0.03 }, { req: ['gunpowder'], aff: ['warlike'] }),
+  I('telegraph', 6, 'Telegraph', '📨', 'News outruns the rider along humming wires.', { stability: 0.03, techSpeed: 0.03, legitimacy: 0.02 }, { req: ['printing'], aff: ['courtly', 'scholarly'] }),
+  // ---- era 7: Modern ----
+  I('electricity', 7, 'Electricity', '⚡', 'Light and power flow to every street.', { techSpeed: 0.04, buildSpeed: 0.04, taxIncome: 0.03 }, { req: ['steam_power'], aff: ['scholarly'] }),
+  I('combustion', 7, 'Combustion Engine', '🛢️', 'Motors put the road and the field on wheels.', { tradeIncome: 0.04, expansionDesire: 0.02 }, { req: ['factories'], aff: ['mercantile', 'nomadic'] }),
+  I('modern_medicine', 7, 'Modern Medicine', '💉', 'Germ theory, vaccines and surgery that heals more than it harms.', { health: 0.08, popGrowth: 0.02 }, { req: ['sanitation'], aff: ['scholarly', 'communal'] }),
+  I('synthetic_fertiliser', 7, 'Synthetic Fertiliser', '🧪', 'Bread is drawn out of the air itself.', { foodYield: 0.04 }, { req: ['mechanised_farming'], env: ['fertile'] }),
+  I('flight', 7, 'Powered Flight', '✈️', 'The sky becomes another road.', { navalRange: 0.08, tradeIncome: 0.03 }, { req: ['combustion'], aff: ['seafaring'] }),
+  I('mass_media', 7, 'Mass Media', '📻', 'One voice reaches a million hearths at once.', { assimilationPower: 0.05, stability: 0.02, conversionPower: 0.02 }, { req: ['telegraph'], aff: ['courtly'] }),
+  I('mechanised_warfare', 7, 'Mechanised Warfare', '🛡️', 'Armour, engines and aircraft fight as one.', { armyQuality: 0.03, armyMorale: 0.02 }, { req: ['rifled_arms', 'combustion'], aff: ['warlike'] }),
+  // ---- era 8: Information ----
+  I('computers', 8, 'Computing', '💻', 'Thinking engines reckon in moments what took lifetimes.', { techSpeed: 0.05, taxIncome: 0.03 }, { req: ['electricity'], aff: ['scholarly'] }),
+  I('global_network', 8, 'Global Network', '🌐', 'Every library and market is a heartbeat away.', { techSpeed: 0.04, tradeIncome: 0.05, assimilationPower: 0.03 }, { req: ['computers'], aff: ['mercantile'] }),
+  I('nuclear_power', 8, 'Nuclear Power', '☢️', 'The binding force of matter, harnessed.', { buildSpeed: 0.03, taxIncome: 0.03, fortification: 0.02 }, { req: ['electricity'], aff: ['stoic'] }),
+  I('biotechnology', 8, 'Biotechnology', '🧬', 'The code of life is read and rewritten.', { health: 0.05, foodYield: 0.03 }, { req: ['modern_medicine'], aff: ['spiritual', 'communal'] }),
+  I('satellites', 8, 'Satellites', '🛰️', 'Watchful stars of human make circle the world.', { navalRange: 0.06, techSpeed: 0.02 }, { req: ['flight'], aff: ['seafaring', 'nomadic'] }),
+  I('social_welfare', 8, 'Social Welfare', '🏥', 'Care in sickness and old age is owed to all.', { stability: 0.04, unrest: -0.15 }, { req: ['codified_law'], aff: ['communal'] }),
+  I('precision_weapons', 8, 'Precision Weapons', '🎯', 'Guided arms that seldom miss.', { armyQuality: 0.02 }, { req: ['mechanised_warfare'], aff: ['warlike'] }),
+  // ---- era 9: Fusion ----
+  I('fusion_power', 9, 'Fusion Power', '🔆', 'A captive sun in every great city: power without end.', { taxIncome: 0.04, buildSpeed: 0.04 }, { req: ['nuclear_power'], aff: ['scholarly'] }),
+  I('thinking_machines', 9, 'Thinking Machines', '🤖', 'Artificial minds labour beside their makers.', { techSpeed: 0.05, stability: 0.02 }, { req: ['computers'], aff: ['scholarly', 'courtly'] }),
+  I('vertical_farms', 9, 'Vertical Farms', '🥬', 'Towers of green feed whole cities from a single block.', { foodYield: 0.04 }, { req: ['biotechnology'], aff: ['communal'] }),
+  I('maglev_network', 9, 'Maglev Network', '🚄', 'Silent trains cross continents between breakfast and noon.', { tradeIncome: 0.05, assimilationPower: 0.03 }, { req: ['global_network'], aff: ['mercantile'] }),
+  I('gene_therapy', 9, 'Gene Therapy', '🩺', 'Inherited ills are mended at the root.', { health: 0.06, fertility: 0.02 }, { req: ['biotechnology'], aff: ['spiritual'] }),
+  I('arcologies', 9, 'Arcologies', '🏙️', 'Whole cities are raised as single living structures.', { popGrowth: 0.02, unrest: -0.1, buildSpeed: 0.03 }, { req: ['fusion_power'], aff: ['communal', 'courtly'] }),
+  I('energy_shields', 9, 'Energy Shields', '🔰', 'Walls of force turn aside shell and flame.', { fortification: 0.06, armyMorale: 0.02 }, { req: ['fusion_power'], aff: ['stoic', 'warlike'] }),
+  // ---- era 10: Stellar ----
+  I('antimatter', 10, 'Antimatter Engines', '✴️', 'The fiercest fire there is, bottled and put to work.', { taxIncome: 0.04, buildSpeed: 0.02 }, { req: ['fusion_power'], aff: ['scholarly'] }),
+  I('starflight', 10, 'Starflight', '🚀', 'Ships leave the cradle of the world behind.', { navalRange: 0.08, expansionDesire: 0.02, prestige: 0.06 }, { req: ['satellites', 'fusion_power'], aff: ['seafaring', 'nomadic'] }),
+  I('nanotechnology', 10, 'Nanotechnology', '🔬', 'Machines too small to see build anything from anything.', { buildSpeed: 0.05, health: 0.03 }, { req: ['gene_therapy'], aff: ['scholarly'] }),
+  I('matter_synthesis', 10, 'Matter Synthesis', '⚗️', 'Bread, steel and silk are woven out of bare energy.', { foodYield: 0.03, tradeIncome: 0.03 }, { req: ['nanotechnology'], aff: ['mercantile', 'communal'] }),
+  I('neural_lattice', 10, 'Neural Lattice', '🧠', 'Minds touch directly; understanding needs no words.', { techSpeed: 0.03, stability: 0.03, assimilationPower: 0.03 }, { req: ['thinking_machines'], aff: ['spiritual', 'courtly'] }),
+  I('longevity', 10, 'Longevity', '⏳', 'Age is treated as one more illness, and a curable one.', { health: 0.05, legitimacy: 0.03 }, { req: ['gene_therapy'], aff: ['stoic', 'spiritual'] }),
+  I('orbital_defence', 10, 'Orbital Defence', '🌠', 'Guardians in the high dark watch every border.', { fortification: 0.05, armyQuality: 0.02 }, { req: ['starflight'], aff: ['warlike', 'stoic'] }),
 ];
 
 export const TRADITION_BY_ID = new Map(TRADITIONS.map((t) => [t.id, t]));
@@ -184,7 +227,7 @@ export const INNOV_BY_ERA: InnovationDef[][] = ERA_NAMES.map((_, e) => INNOVATIO
 /** Fraction of an era's innovations that must be known to enter the next era. */
 export const ERA_COMPLETE = 0.7;
 /** Research points per innovation, by the innovation's era. */
-export const RESEARCH_COST = [26, 120, 225, 540, 800, 1200];
+export const RESEARCH_COST = [26, 85, 140, 220, 240, 250, 235, 220, 270, 205, 220];
 
 const pretty = (id: string): string => id.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 const unknown = (id: string): InfoEntry => ({ id, name: pretty(id), desc: 'Unknown.', icon: '?', tone: 'neutral' });

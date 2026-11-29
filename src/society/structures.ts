@@ -4,6 +4,7 @@ import { Biome, Resource, Structure } from '../core/constants';
 import { DIRS8, inBounds, isCoastal, markDirtyIndex } from '../core/grid';
 import { clamp } from '../core/util';
 import type { Id, Settlement } from '../core/types';
+import { modernity } from './eras';
 import { jitter, type Soc } from './state';
 
 export const HOUSE_CAP = [22, 45, 90, 185];
@@ -101,7 +102,7 @@ function scoreTile(S: Soc, s: Settlement, kind: number, i: number, x: number, y:
     case Structure.Fort:
     case Structure.Tower: {
       if (d < 2) return null;
-      return -d + jit * 1.5 - w.height[i] * 0.05 - (isCoastal(w, x, y) ? 0.5 : 0);
+      return -d + jit * 1.5 - w.height[i] * 0.033 - (isCoastal(w, x, y) ? 0.5 : 0);
     }
     case Structure.Tomb:
       return Math.abs(d - 3) + jit * 2;
@@ -282,15 +283,25 @@ export function planBuilds(S: Soc, s: Settlement, info: PlanInfo): number {
   const pop = s.pop;
   const tier = s.tier;
   const b = s.buildings;
-  let budget = 1 + (tier >= 2 ? 1 : 0) + (rng.chance(clamp(info.buildSpeed, 0, 1)) ? 1 : 0) + (s.wealth > 400 ? 1 : 0);
+  const modern = modernity(info.era);
+  let budget =
+    1 + (tier >= 2 ? 1 : 0) + (rng.chance(clamp(info.buildSpeed, 0, 1)) ? 1 : 0) + (s.wealth > 400 ? 1 : 0) + (modern >= 2 ? 1 : 0);
   let made = 0;
   let stop = false;
 
-  const houseLevel = clamp((pop < 150 ? 0 : pop < 600 ? 1 : pop < 2000 ? 2 : 3) - (s.prosperity < 30 ? 1 : 0), 0, 3);
+  // later ages build denser: even a modest place raises tall housing
+  const urbanPop = pop * (1 + 0.6 * modern);
+  const houseLevel = clamp((urbanPop < 150 ? 0 : urbanPop < 600 ? 1 : urbanPop < 2000 ? 2 : 3) - (s.prosperity < 30 ? 1 : 0), 0, 3);
   // a crowded settlement with no room left rebuilds upward: huts become houses, townhouses, manors
-  const crowdLevel = clamp(Math.max(houseLevel, tier + (info.era >= 2 ? 1 : 0)), 1, 3);
+  const crowdLevel = modern > 0 ? 3 : clamp(Math.max(houseLevel, tier + (info.era >= 2 ? 1 : 0)), 1, 3);
   const farmMax = clamp(Math.floor(info.era / 2) + (tier >= 2 ? 1 : 0) + (tier >= 3 ? 1 : 0), 0, 3);
-  const utilLevel = clamp(tier - 1 + (info.era >= 3 ? 1 : 0), 0, 3);
+  const utilLevel = clamp(tier - 1 + (info.era >= 3 ? 1 : 0) + (modern >= 2 ? 1 : 0), 0, 3);
+  // factories and universities multiply with the machine ages; woodcutting and herding matter less
+  const industrial = modern > 0 && tier >= 1 && pop >= 250;
+  const workshopsWanted = Math.max(1, tier - 1) + (industrial ? Math.ceil(modern / 2) + (tier >= 3 ? 1 : 0) : 0);
+  const librariesWanted =
+    1 + (tier >= 4 ? 1 : 0) + (industrial && tier >= 3 ? 1 : 0) + (industrial && modern >= 3 && tier >= 2 ? 1 : 0);
+  const rural = 1 + 0.6 * modern;
 
   const step = (kind: number, level: number): 'ok' | 'poor' | 'none' => {
     if (budget <= 0) return 'poor';
@@ -344,6 +355,28 @@ export function planBuilds(S: Soc, s: Settlement, info: PlanInfo): number {
       }
     } else if (r === 'poor') stop = true;
   }
+  // 2b. as yields climb, fewer fields feed more people: surplus farmland near the centre is built over
+  if (!stop && modern > 0 && budget > 0 && info.foodCap > pop * 1.8 && b[Structure.Farm] > farmsKept(s, modern)) {
+    const next =
+      info.housingCap < pop * 1.3
+        ? Structure.House
+        : industrial && b[Structure.Workshop] < workshopsWanted
+          ? Structure.Workshop
+          : industrial && b[Structure.Library] < librariesWanted
+            ? Structure.Library
+            : Structure.None;
+    if (next !== Structure.None) {
+      const level = next === Structure.House ? houseLevel : utilLevel;
+      const cost = structureCost(next, level);
+      const f = s.wealth >= cost && rng.chance(0.2 + 0.06 * modern) ? nearestFarm(S, s) : -1;
+      if (f >= 0) {
+        setStructure(S, s, f, next, level);
+        s.wealth -= cost;
+        budget--;
+        made++;
+      }
+    }
+  }
   // 3. seat of power
   if (!stop && info.isCapital && b[Structure.Palace] < 1 && pop >= 60) want(Structure.Palace, 1, clamp(tier, 0, 3));
   // 4. the wishlist
@@ -361,12 +394,13 @@ export function planBuilds(S: Soc, s: Settlement, info: PlanInfo): number {
       for (const i of s.tiles) if (isMineRes(w.resource[i]) && (info.era >= 1 || w.resource[i] === Resource.Stone)) mineable++;
       want(Structure.Mine, Math.min(mineable, 1 + Math.floor(pop / 250)), 0, false);
     }
-    if (pop >= 80) want(Structure.LumberCamp, 1 + Math.floor(pop / 700), 0, false);
-    if (pop >= 80) want(Structure.Pasture, 1 + Math.floor(pop / 500) + (info.ethos === 'nomadic' ? 2 : 0), 0, false);
-    if (tier >= 2 || (info.era >= 1 && pop >= 300)) want(Structure.Workshop, Math.max(1, tier - 1), utilLevel);
+    if (pop >= 80) want(Structure.LumberCamp, 1 + Math.floor(pop / (700 * rural)), 0, false);
+    if (pop >= 80) want(Structure.Pasture, 1 + Math.floor(pop / (500 * rural)) + (info.ethos === 'nomadic' ? 2 : 0), 0, false);
+    if (tier >= 2 || (info.era >= 1 && pop >= 300)) want(Structure.Workshop, workshopsWanted, utilLevel);
     if ((info.era >= 2 && tier >= 1 && pop >= 300) || (cultureLikesBooks && tier >= 2)) {
-      want(Structure.Library, 1 + (tier >= 4 ? 1 : 0), utilLevel);
+      want(Structure.Library, librariesWanted, utilLevel);
     }
+    if (modern >= 2 && tier >= 3) want(Structure.Market, 3 + (tier >= 4 ? 1 : 0), utilLevel);
     if (info.hasWar && pop >= 150) want(Structure.Barracks, 1 + (tier >= 3 ? 1 : 0), utilLevel);
     // forts for border / war-torn / rich places
     const nearForeign = S.nearSettlements(s.x, s.y, 12).some((o) => o.realmId !== s.realmId);
@@ -396,9 +430,12 @@ export function planBuilds(S: Soc, s: Settlement, info: PlanInfo): number {
   }
   // 5. upgrades
   if (!stop) {
-    if (budget > 0 && s.wealth > structureCost(Structure.House, houseLevel) * 3 && upgradeOne(S, s, Structure.House, houseLevel)) {
-      budget--;
-      made++;
+    // rebuilding goes faster in the machine ages
+    for (let n = 0; n < (modern >= 2 ? 2 : 1); n++) {
+      if (budget > 0 && s.wealth > structureCost(Structure.House, houseLevel) * 3 && upgradeOne(S, s, Structure.House, houseLevel)) {
+        budget--;
+        made++;
+      }
     }
     if (budget > 0 && info.isCapital && upgradeOne(S, s, Structure.Palace, clamp(tier, 0, 3))) {
       budget--;
@@ -422,6 +459,9 @@ export function planBuilds(S: Soc, s: Settlement, info: PlanInfo): number {
   }
   return made;
 }
+
+/** Fields a settlement keeps however high yields climb: a share of its land that shrinks with each machine age. */
+const farmsKept = (s: Settlement, modern: number): number => Math.max(2, Math.floor(s.tiles.length * (0.2 - 0.03 * modern)));
 
 /** Highest-level Fort + 1 (0 if none). */
 export function fortBase(S: Soc, s: Settlement): number {

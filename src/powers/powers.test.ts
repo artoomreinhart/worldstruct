@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { PowerUse } from '../core/api';
-import { Biome, MAX_HEIGHT, SEA_LEVEL } from '../core/constants';
+import { Biome, ERA_NAMES, MAX_ERA, MAX_HEIGHT, SEA_LEVEL } from '../core/constants';
 import type { Game } from '../core/game';
 import { makeTestGame } from '../core/testing';
 import type { Character, Realm, Religion, Settlement } from '../core/types';
 import { monthlyRegen, powerCap } from './economy';
+import { MAX_SLOPE } from './shared';
 import { install } from './index';
 
 type Calls = Record<string, any[][]>;
@@ -52,7 +53,7 @@ function setup(): { game: Game; calls: Calls; use: (id: string, over?: Partial<P
   const game = makeTestGame([install], { width: 64, height: 64 });
   const { world, ctx } = game;
   world.divine.sandbox = true;
-  world.cultures.set(1, { id: 1, name: 'Avar' } as any);
+  world.cultures.set(1, { id: 1, name: 'Avar', era: 0, extinctTick: null } as any);
   world.religions.set(1, mkReligion(1));
   world.religions.set(2, mkReligion(2));
   // two realms with two settlements each
@@ -103,6 +104,13 @@ function setup(): { game: Game; calls: Calls; use: (id: string, over?: Partial<P
     triggerRevolt: rec('triggerRevolt', () => mkRealm(89, 13, [])),
     addOpinion: rec('politicsOpinion'),
     fullName: (id: number) => `Kingdom of ${id}`,
+  };
+  api.culture = {
+    advanceToEra: rec('advanceToEra', (id: number, era: number) => {
+      const c = world.cultures.get(id);
+      if (c && era > c.era) c.era = era;
+    }),
+    eraName: (e: number) => ERA_NAMES[e],
   };
   api.military = {
     declareWar: rec('declareWar', () => ({ id: 500 })),
@@ -221,13 +229,13 @@ describe('terrain', () => {
     const { game, use } = setup();
     const w = game.world;
     use('raise_mountain', { x: 30, y: 30 });
-    for (let k = 0; k < 60; k++) use('raise_mountain', { x: 30, y: 30, first: false });
+    for (let k = 0; k < 150; k++) use('raise_mountain', { x: 30, y: 30, first: false });
     expect(w.height[30 * w.width + 30]).toBe(MAX_HEIGHT);
     for (let y = 12; y < 48; y++) {
       for (let x = 12; x < 48; x++) {
         const h = w.height[y * w.width + x];
-        if (x + 1 < w.width) expect(Math.abs(h - w.height[y * w.width + x + 1])).toBeLessThanOrEqual(3);
-        if (y + 1 < w.height_) expect(Math.abs(h - w.height[(y + 1) * w.width + x])).toBeLessThanOrEqual(3);
+        if (x + 1 < w.width) expect(Math.abs(h - w.height[y * w.width + x + 1])).toBeLessThanOrEqual(MAX_SLOPE);
+        if (y + 1 < w.height_) expect(Math.abs(h - w.height[(y + 1) * w.width + x])).toBeLessThanOrEqual(MAX_SLOPE);
       }
     }
   });
@@ -316,6 +324,51 @@ describe('bless & fate', () => {
     const { calls, use } = setup();
     expect(use('crown_champion').ok).toBe(true);
     expect(calls.transferSettlement[0]).toEqual([1, 88, 'divine']);
+  });
+});
+
+describe('divine inspiration of an age', () => {
+  const POWER = 'dawn_of_ages';
+
+  it('appears in the toolbar list among the blessings', () => {
+    const { game } = setup();
+    const def = game.ctx.api.powers.get(POWER)!;
+    expect(def).toMatchObject({ name: 'Divine Inspiration', category: 'bless', target: 'entity' });
+    expect(game.ctx.api.powers.list().filter((p) => p.name === def.name)).toHaveLength(1);
+  });
+
+  it("advances the settlement's dominant culture by exactly one era, dearer each time", () => {
+    const { game, calls, use } = setup();
+    const w = game.world;
+    w.divine.sandbox = false;
+    w.divine.power = 1000;
+    w.cultures.set(2, { id: 2, name: 'Other', era: 6, extinctTick: null } as any);
+    w.settlements.get(1)!.cultures = { 1: 0.7, 2: 0.3 };
+    const res = use(POWER);
+    expect(res.ok).toBe(true);
+    expect(res.message).toContain(ERA_NAMES[1]);
+    expect(calls.advanceToEra).toEqual([[1, 1]]);
+    expect(w.cultures.get(1)!.era).toBe(1);
+    expect(w.cultures.get(2)!.era).toBe(6);
+    expect(w.divine.power).toBe(1000 - 150);
+    expect(w.divine.miracles).toBe(1);
+    expect(use(POWER).ok).toBe(true);
+    expect(w.divine.power).toBe(1000 - 150 - 175);
+  });
+
+  it('costs nothing and changes nothing when it cannot work', () => {
+    const { game, calls, use } = setup();
+    const w = game.world;
+    w.divine.sandbox = false;
+    w.divine.power = 200;
+    w.cultures.get(1)!.era = 5; // 150 + 5 x 25 = 275 needed
+    expect(use(POWER).ok).toBe(false);
+    w.divine.power = 1000;
+    w.cultures.get(1)!.era = MAX_ERA;
+    expect(use(POWER).ok).toBe(false);
+    expect(use(POWER, { x: 55, y: 5, ref: { type: 'settlement', id: 4242 } }).ok).toBe(false);
+    expect(w.divine.power).toBe(1000);
+    expect(calls.advanceToEra).toBeUndefined();
   });
 });
 

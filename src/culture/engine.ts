@@ -2,6 +2,7 @@
 // rebuilt on 'worldReady' so nothing here is persistent state.
 
 import { MOD_KEYS, type CreateCultureOpts, type CultureApi, type Ctx, type InfoEntry, type ModKey, type NameKind } from '../core/api';
+import { MAX_ERA } from '../core/constants';
 import { years, clamp, hsl } from '../core/util';
 import type { ArchStyle, Culture, CultureValues, Ethos, GenderLaw, Id, Sex } from '../core/types';
 import {
@@ -490,7 +491,44 @@ export class CultureEngine {
       innovationInfo: (id): InfoEntry => innovationInfo(id),
       ethosInfo: (e): InfoEntry => ethosInfo(e),
       eraName: (e) => eraName(e),
+      advanceToEra: (id, era) => this.advanceToEra(id, era),
     };
+  }
+
+  // ------------------------------------------------------------------ eras
+
+  /**
+   * Bring a living culture up to `era` at once (never backwards). Everything the earlier eras had to teach
+   * is learned, research in progress is dropped, and the leap is chronicled and announced once.
+   */
+  advanceToEra(cultureId: Id, era: number): void {
+    const { world, ctx } = this;
+    const c = world.cultures.get(cultureId);
+    if (!c || c.extinctTick !== null || !Number.isFinite(era)) return;
+    const target = clamp(Math.floor(era), 0, MAX_ERA);
+    if (target <= c.era) return;
+    const known = new Set(c.innovations);
+    for (const d of INNOVATIONS) if (d.era < target && !known.has(d.id)) c.innovations.push(d.id);
+    const wx = worldExt(world);
+    const first = wx.eraFirst[target] === undefined;
+    // eras leapt over count as reached, so nobody is later hailed as the first into them
+    for (let e = c.era + 1; e <= target; e++) wx.eraFirst[e] ??= c.id;
+    c.era = target;
+    c.ext.rp = 0;
+    delete c.ext.target;
+    this.invalidate(c.id);
+    ctx.chronicle({
+      category: 'culture',
+      // at the dawn of an advanced world every people leaps at once: not news
+      importance: world.tick === 0 ? 1 : first ? 3 : 2,
+      text: first && world.tick > 0
+        ? `The ${c.name} are the first people in the world to enter the ${eraName(target)}.`
+        : `The ${c.name} enter the ${eraName(target)}.`,
+      x: c.originX,
+      y: c.originY,
+      refs: [{ type: 'culture', id: c.id }],
+    });
+    ctx.events.emit('cultureEraAdvanced', { cultureId: c.id, era: target });
   }
 }
 

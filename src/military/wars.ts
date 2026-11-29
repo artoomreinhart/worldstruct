@@ -14,6 +14,7 @@ import {
   wext,
   type Mil,
 } from './mil';
+import { agePower, realmAge } from './tech';
 
 const TRUCE_EXEMPT = new Set(['divine', 'revolt', 'independence', 'civil_war']);
 const TREE_EXEMPT = new Set(['independence', 'civil_war', 'revolt']);
@@ -256,9 +257,9 @@ export function strength(m: Mil, realmId: Id): number {
   const tree = realmTree(world, realmId);
   const ids = new Set<Id>(tree.map((r) => r.id));
   let v = 0;
-  for (const a of world.armies.values()) if (ids.has(a.realmId)) v += a.soldiers * a.quality;
+  for (const a of world.armies.values()) if (ids.has(a.realmId)) v += a.soldiers * a.quality * agePower(realmAge(world, a.realmId));
   for (const r of tree) {
-    const q = realmBaseQuality(m, r);
+    const q = realmBaseQuality(m, r) * agePower(realmAge(world, r.id));
     let mp = 0;
     for (const sid of r.settlementIds) {
       const s = world.settlements.get(sid);

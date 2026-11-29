@@ -2,7 +2,7 @@
 // hybridisation and bookkeeping.
 
 import type { Ctx } from '../core/api';
-import { DAYS_PER_MONTH, Structure, Biome } from '../core/constants';
+import { DAYS_PER_MONTH, MAX_ERA, Structure, Biome } from '../core/constants';
 import { clamp, dominant, normalizeShares, shiftShares, topLiege, years } from '../core/util';
 import type { Culture, CultureValues, Id, Settlement } from '../core/types';
 import { ERA_COMPLETE, INNOVATIONS, INNOVATION_BY_ID, INNOV_BY_ERA, RESEARCH_COST, eraName } from './catalog';
@@ -36,6 +36,20 @@ export const REABSORB_POP = 220;
 export const REABSORB_AGE_YEARS = 45;
 /** Years a freshly diverged people resists re-absorption by the (kindred) realm culture. */
 export const SHIELD_YEARS = 120;
+/**
+ * Research points a year flow freely up to this rate; beyond it a culture's size and urbanisation pay off
+ * ever less (exponent below), so that huge late-era peoples do not race through history.
+ */
+export const RESEARCH_KNEE = 8;
+export const RESEARCH_DAMPING = 0.35;
+/** From this era on the world is small enough that even peoples with no direct contact catch up. */
+export const GLOBAL_DIFFUSION_ERA = 6;
+
+/** Research points a year from sheer numbers and urban life, before techSpeed and diffusion. */
+export function researchBase(pop: number, towns: number, cities: number, libraries: number): number {
+  const raw = 0.5 + 0.5 * Math.log(1 + pop / 150) + 0.25 * towns + 0.6 * cities + 0.3 * libraries;
+  return raw <= RESEARCH_KNEE ? raw : RESEARCH_KNEE * Math.pow(raw / RESEARCH_KNEE, RESEARCH_DAMPING);
+}
 
 interface SExt {
   maj: Id;
@@ -373,7 +387,7 @@ export function install(ctx: Ctx, eng: CultureEngine): void {
       y: c.originY,
       refs: [{ type: 'culture', id: c.id }],
     });
-    for (let guard = 0; guard < 6 && c.era < 5; guard++) {
+    for (let guard = 0; guard < 6 && c.era < MAX_ERA; guard++) {
       const list = INNOV_BY_ERA[c.era];
       const have = list.filter((i) => c.innovations.includes(i.id)).length;
       if (have < Math.ceil(list.length * ERA_COMPLETE)) break;
@@ -383,7 +397,8 @@ export function install(ctx: Ctx, eng: CultureEngine): void {
       if (first) wx.eraFirst[c.era] = c.id;
       ctx.chronicle({
         category: 'culture',
-        importance: first ? 3 : 2,
+        // a small people catching up with what others have long known is no great news
+        importance: first ? 3 : c.population >= 2000 || c.era <= 5 ? 2 : 1,
         text: first
           ? `The ${c.name} are the first people in the world to enter the ${eraName(c.era)}.`
           : `The ${c.name} enter the ${eraName(c.era)}.`,
@@ -391,11 +406,12 @@ export function install(ctx: Ctx, eng: CultureEngine): void {
         y: c.originY,
         refs: [{ type: 'culture', id: c.id }],
       });
+      ctx.events.emit('cultureEraAdvanced', { cultureId: c.id, era: c.era });
     }
   }
 
-  function research(c: Culture, st: CStat): void {
-    let rate = 0.5 + 0.5 * Math.log(1 + st.pop / 150) + 0.25 * st.towns + 0.6 * st.cities + 0.3 * st.libs;
+  function research(c: Culture, st: CStat, worldEra: number): void {
+    let rate = researchBase(st.pop, st.towns, st.cities, st.libs);
     rate *= 1 + clamp(eng.modifier(c.id, 'techSpeed'), -0.5, 1);
     let maxEra = 0;
     for (const o of st.contacts) {
@@ -404,6 +420,9 @@ export function install(ctx: Ctx, eng: CultureEngine): void {
     }
     const gap = Math.max(0, maxEra - c.era);
     if (gap > 0) rate *= 1 + Math.min(1.2, 0.35 * gap);
+    // in an industrial world, ideas reach even those who trade with no one more advanced than themselves
+    const lag = worldEra - c.era;
+    if (worldEra >= GLOBAL_DIFFUSION_ERA && lag >= 2) rate *= 1 + Math.min(2, 0.4 * (lag - 1));
     rate *= rng.range(0.75, 1.25);
     c.ext.rp = ((c.ext.rp as number) ?? 0) + rate;
     for (let guard = 0; guard < 3; guard++) {
@@ -422,7 +441,10 @@ export function install(ctx: Ctx, eng: CultureEngine): void {
         c.ext.target = target;
         if (!target) return;
       }
-      const cost = RESEARCH_COST[INNOVATION_BY_ID.get(target)?.era ?? 0];
+      const tEra = INNOVATION_BY_ID.get(target)?.era ?? 0;
+      // long-established knowledge is far cheaper to learn than to discover
+      const old = worldEra >= GLOBAL_DIFFUSION_ERA && worldEra - tEra >= 3 ? 0.5 : 1;
+      const cost = (RESEARCH_COST[tEra] ?? RESEARCH_COST[RESEARCH_COST.length - 1]) * old;
       if (c.ext.rp < cost) return;
       c.ext.rp -= cost;
       c.ext.target = undefined;
@@ -445,11 +467,23 @@ export function install(ctx: Ctx, eng: CultureEngine): void {
     const ta = ex.tradeAvg as number;
     v.militarism += 0.012 * (wa - 0.4);
     v.mercantilism += 0.01 * (ta / 4 - 0.4);
-    v.tradition -= 0.008 * cityFrac;
-    v.collectivism -= 0.006 * cityFrac;
-    v.hierarchy += 0.004 * cityFrac;
+    // from the Industrial Age on nearly everyone is a townsman: city life stops pulling ever harder
+    const urban = c.era >= 6 ? Math.min(cityFrac, 0.25) : cityFrac;
+    v.tradition -= 0.008 * urban;
+    v.collectivism -= 0.006 * urban;
+    v.hierarchy += 0.004 * urban;
     v.xenophobia += 0.008 * (wa > 1 ? 1 : 0) - 0.008 * (ta > 2 ? 1 : 0);
     if (c.era >= 3) v.piety -= 0.002;
+    // the machine ages lean secular, individualist and egalitarian; the pull of each people's roots
+    // (below) keeps this a lean, so faith and custom survive
+    const modern = Math.max(0, c.era - 5);
+    if (modern > 0) {
+      v.piety -= 0.0002 * modern;
+      v.tradition -= 0.00022 * modern;
+      v.collectivism -= 0.0002 * modern;
+      v.hierarchy -= 0.00028 * modern;
+      v.xenophobia -= 0.00012 * modern;
+    }
     for (const k of Object.keys(v) as (keyof CultureValues)[]) {
       v[k] += 0.004 * (base[k] - v[k]) + rng.gauss() * 0.004;
       v[k] = clamp(v[k], -1, 1);
@@ -630,6 +664,8 @@ export function install(ctx: Ctx, eng: CultureEngine): void {
 
   function yearly(): void {
     const stats = gatherStats();
+    let worldEra = 0;
+    for (const c of world.cultures.values()) if (c.extinctTick === null && c.era > worldEra) worldEra = c.era;
     // cultures first (research uses era of contacts: snapshot-free is fine)
     for (const c of world.cultures.values()) {
       if (c.extinctTick !== null) continue;
@@ -637,7 +673,7 @@ export function install(ctx: Ctx, eng: CultureEngine): void {
       if (!st || st.pop < 1) continue;
       reabsorb(c);
       if (c.ext.merged) continue;
-      research(c, st);
+      research(c, st, worldEra);
       const hist = driftValues(c, st);
       maybeTradition(c, hist);
       if (st.dom.length >= MIN_SETTLEMENTS_TO_DIVERGE) diverge(c, st.dom);

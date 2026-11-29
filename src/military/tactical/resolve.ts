@@ -3,9 +3,11 @@
 
 import type { Battle, Regiment, World } from '../../core/types';
 import { clamp } from '../../core/util';
+import { ageEdge } from '../tech';
 import { depthFor, heightAt, inForest, onRiver, wrapAngle } from './field';
-import { KIND, T } from './stats';
+import { T } from './stats';
 import type { BattleExt, RegExt } from './types';
+import { statsOf } from './units';
 
 export interface Contact {
   a: Regiment;
@@ -22,8 +24,8 @@ export function rectGap(a: Regiment, b: Regiment): number {
   const sa = Math.sin(a.facing);
   const cb = Math.cos(b.facing);
   const sb = Math.sin(b.facing);
-  const ha = [depthFor(a.kind, a.men) / 2, a.frontage / 2];
-  const hb = [depthFor(b.kind, b.men) / 2, b.frontage / 2];
+  const ha = [depthFor(a.kind, a.men, a.age) / 2, a.frontage / 2];
+  const hb = [depthFor(b.kind, b.men, b.age) / 2, b.frontage / 2];
   const dx = b.x - a.x;
   const dy = b.y - a.y;
   const axes: [number, number][] = [
@@ -51,7 +53,7 @@ export function frontOverlap(a: Regiment, b: Regiment): number {
   const dx = b.x - a.x;
   const dy = b.y - a.y;
   const lat = -dx * sa + dy * ca;
-  const hbx = depthFor(b.kind, b.men) / 2;
+  const hbx = depthFor(b.kind, b.men, b.age) / 2;
   const hby = b.frontage / 2;
   // b's extent along a's lateral axis
   const ux = -sa;
@@ -96,12 +98,12 @@ export interface MeleeCtx {
 /** Terrain and wall multiplier on an attacker's melee. */
 function terrainAttack(c: MeleeCtx): number {
   const { w, att, tgt, ea, et, be } = c;
-  const ka = KIND[att.kind];
+  const ka = statsOf(att);
   let f = 1;
-  const dh = clamp(heightAt(w, att.x, att.y) - heightAt(w, tgt.x, tgt.y), -4, 4);
-  f *= 1 + dh * 0.045;
-  if (ea.chargeLeft > 0 && dh > 0) f *= 1 + dh * 0.06;
-  if (onRiver(w, att.x, att.y)) f *= 0.82;
+  const dh = clamp(heightAt(w, att.x, att.y) - heightAt(w, tgt.x, tgt.y), -6, 6);
+  f *= 1 + dh * 0.03;
+  if (ea.chargeLeft > 0 && dh > 0) f *= 1 + dh * 0.04;
+  if (onRiver(w, att.x, att.y) && ka.mobility !== 'hover' && ka.mobility !== 'walker') f *= 0.82;
   if (ka.mounted && (inForest(w, att.x, att.y) || inForest(w, tgt.x, tgt.y))) f *= 0.6;
   if (et.wall && !ea.wall) f *= Math.max(0.5, 0.88 - 0.04 * be.fort);
   else if (ea.wall && !et.wall) f *= 1.08;
@@ -111,8 +113,8 @@ function terrainAttack(c: MeleeCtx): number {
 /** Expected kills by `att` on a (steady) `tgt` this step. */
 export function meleeKills(c: MeleeCtx): number {
   const { att, tgt, ea, et, be } = c;
-  const ka = KIND[att.kind];
-  const kt = KIND[tgt.kind];
+  const ka = statsOf(att);
+  const kt = statsOf(tgt);
   const front = att.frontage * 90;
   const fighting = Math.min(att.men, front) + 0.25 * Math.max(0, att.men - front);
   const eng = (fighting * (0.4 + 0.6 * c.overlap)) / Math.max(1, c.split);
@@ -129,16 +131,16 @@ export function meleeKills(c: MeleeCtx): number {
   if (ea.chargeLeft > 0) mult *= 1 + ka.charge * (ea.chargeLeft / 3);
   if (c.cls === 1) mult *= T.FLANK_DMG;
   else if (c.cls === 2) mult *= T.REAR_DMG;
+  mult *= ka.meleeVs[kt.cls] * ageEdge(att.age ?? 0, tgt.age ?? 0);
   const ratio = (2 * atk) / (atk + def);
   return eng * T.MELEE_BASE * ratio * mult * (be.luck?.[att.side] ?? 1);
 }
 
 /** Kills by `att` on a routing `tgt` it has caught. */
 export function pursuitKills(att: Regiment, ea: RegExt, tgt: Regiment, split: number): number {
-  const ka = KIND[att.kind];
+  const ka = statsOf(att);
   const sp = ka.mounted ? 1.7 : att.kind === 'skirmishers' ? 1.0 : 0.65;
-  void tgt;
-  return ((att.men * 0.6) / Math.max(1, split)) * T.PURSUIT_BASE * sp * fatigueFactor(att) * clamp(ea.q, 0.6, 1.6);
+  return ((att.men * 0.6) / Math.max(1, split)) * T.PURSUIT_BASE * sp * fatigueFactor(att) * clamp(ea.q, 0.6, 1.6) * ageEdge(att.age ?? 0, tgt.age ?? 0);
 }
 
 export function meleeMoraleHit(cls: 0 | 1 | 2): number {
@@ -160,9 +162,11 @@ export function arrowsIn(shooter: Regiment): number {
   return shooter.men * 0.9 * (1 - 0.3 * (shooter.fatigue / 100));
 }
 
+/** Expected kills of one volley. */
 export function missileKills(c: MissileCtx): number {
+  if ((c.shooter.age ?? 0) > 0) return fireKills(c);
   const { w, be, shooter, target, es, et, dist } = c;
-  const k = KIND[shooter.kind];
+  const k = statsOf(shooter);
   const range = effectiveRange(shooter, es, be);
   const frac = dist / range;
   const rangeF = frac <= 0.5 ? 1 : 1 - 0.55 * ((frac - 0.5) / 0.5);
@@ -172,15 +176,50 @@ export function missileKills(c: MissileCtx): number {
   if (et.wall && !es.wall) cover *= Math.max(0.3, 0.7 - 0.06 * be.fort);
   let power = k.power;
   if (es.wall) power *= 1 + 0.18 * be.fort;
-  const dh = clamp(heightAt(w, shooter.x, shooter.y) - heightAt(w, target.x, target.y), -4, 4);
-  const hF = 1 + dh * 0.05;
-  const kt = KIND[target.kind];
+  const dh = clamp(heightAt(w, shooter.x, shooter.y) - heightAt(w, target.x, target.y), -6, 6);
+  const hF = 1 + dh * 0.033;
+  const kt = statsOf(target);
   const moving = target.state === 'charging' ? 0.85 : 1;
   const hits = arrowsIn(shooter) * T.HIT_BASE * power * Math.pow(es.q, 0.7) * rangeF * cover * kt.armour * hF * moving * (0.8 + 0.2 * (shooter.morale / 100)) * (be.luck?.[shooter.side] ?? 1);
-  return hits * T.LETHAL;
+  return hits * T.LETHAL * k.vs[kt.cls] * ageEdge(0, target.age ?? 0);
+}
+
+/** How much of a ranged-age weapon's effect gets through to a target where it stands (1 = caught in the open). */
+export function fireCover(c: MissileCtx): number {
+  const { w, be, shooter, target, es, et } = c;
+  const kt = statsOf(target);
+  if (kt.cls === 'air') return 1;
+  let cover = 1;
+  if (inForest(w, target.x, target.y)) cover *= kt.cls === 'soft' ? 0.55 : 0.75;
+  if (et.wall && !es.wall) cover *= Math.max(0.35, 0.72 - 0.06 * be.fort);
+  // foot that has stopped long enough digs in and uses the ground
+  else if (kt.cls === 'soft' && (target.age ?? 0) > 0 && (et.still ?? 0) >= T.DIG_IN_STEPS) cover *= T.DUG_IN;
+  return cover;
+}
+
+/** Rifles, guns and beam weapons: expected kills of one salvo (`interval` steps' worth of fire). */
+function fireKills(c: MissileCtx): number {
+  const { w, be, shooter, target, es, dist } = c;
+  const k = statsOf(shooter);
+  const kt = statsOf(target);
+  const frac = dist / effectiveRange(shooter, es, be);
+  const area = k.shock > 0;
+  const rangeF = area || frac <= 0.5 ? 1 : 1 - 0.45 * ((frac - 0.5) / 0.5);
+  const cover = fireCover(c) * (inForest(w, shooter.x, shooter.y) && k.cls !== 'air' ? 0.85 : 1);
+  const power = k.power * (es.wall ? 1 + 0.12 * be.fort : 1);
+  const dh = clamp(heightAt(w, shooter.x, shooter.y) - heightAt(w, target.x, target.y), -6, 6);
+  const hF = k.cls === 'air' || kt.cls === 'air' ? 1 : 1 + dh * 0.025;
+  // close-packed ranks of an older age are a gift to massed fire, and more so to shellfire
+  const ta = target.age ?? 0;
+  const packed = ta === 0 ? (area ? 1.4 : 1.12) : ta === 1 && area ? 1.15 : 1;
+  const moving = target.state === 'charging' ? 0.85 : 1;
+  const men = shooter.men * (1 - 0.3 * (shooter.fatigue / 100));
+  return (
+    men * T.FIRE_BASE * k.interval * power * Math.pow(es.q, 0.7) * rangeF * cover * kt.armour * k.vs[kt.cls] * packed * hF * moving *
+    (0.75 + 0.25 * (shooter.morale / 100)) * (be.luck?.[shooter.side] ?? 1) * ageEdge(shooter.age ?? 0, ta)
+  );
 }
 
 export function effectiveRange(r: Regiment, e: RegExt, be: BattleExt): number {
-  const k = KIND[r.kind];
-  return k.range + (e.wall ? 0.35 * be.fort + 0.5 : 0);
+  return statsOf(r).range + (e.wall ? 0.35 * be.fort + 0.5 : 0);
 }

@@ -8,6 +8,7 @@ import { stepArmy } from './move';
 import { endWar, monthlyWars, removeFromWars } from './peace';
 import { onArrive, siegeTick } from './siege';
 import { abortBattlesOfWar, resetTactical } from './tactical';
+import { marchFactor } from './tech';
 import { areAtWar, declareWar, sideOf, strength, warsOf } from './wars';
 
 function dailyTick(m: Mil): void {
@@ -25,7 +26,8 @@ function dailyTick(m: Mil): void {
       a.state = a.state === 'fighting' ? 'idle' : a.state;
     }
     if ((a.state === 'marching' || a.state === 'retreating' || a.state === 'raiding') && hasPath(a)) {
-      if (stepArmy(m, a, a.state === 'retreating' ? ARMY_SPEED * 1.25 : ARMY_SPEED)) onArrive(m, a);
+      const march = ARMY_SPEED * marchFactor(e.tech);
+      if (stepArmy(m, a, a.state === 'retreating' ? march * 1.25 : march)) onArrive(m, a);
     }
     if (t >= e.nextPlan && a.state !== 'fighting') planArmy(m, a);
     if (a.state === 'sieging' && a.targetSettlementId !== null) {

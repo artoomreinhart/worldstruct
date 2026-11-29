@@ -7,18 +7,23 @@ import type { Rng } from '../core/rng';
 import { hash2 } from '../core/rng';
 import type { World } from '../core/types';
 import { clamp } from '../core/util';
-import { classifyLand, FERT_RANGE } from './biomes';
+import { classifyLand, COAST_DEPTH, FERT_RANGE } from './biomes';
 import { fbm, fbm01, ridged, Simplex2, smoothstep } from './noise';
 import { placeResources } from './resources';
 
 // ---- tuning ----
 export const TUNING = {
-  mountainAmp: 18, // max mountain contribution in height levels
-  mountainZoneLo: 0.36, // fbm01 range that gates mountain regions
-  mountainZoneHi: 0.52,
-  coastalRamp: 4.4, // levels gained from coast to deep inland
-  hillAmp: 3.6,
-  plateauAmp: 2.6,
+  mountainAmp: 150, // height of the sharpest crests, in levels
+  crestSharpness: 2.7, // higher = narrower ridgelines and pointier summits
+  foothillAmp: 13, // broad skirt under each range
+  ridgeScale: 52, // tiles per ridge-noise unit (bigger = broader mountains)
+  mountainZoneLo: 0.375, // fbm01 range that gates mountain regions (wide = ranges fade in gently)
+  mountainZoneHi: 0.605,
+  coastalRamp: 6, // levels gained from coast to deep inland
+  hillAmp: 6,
+  uplandAmp: 6, // broad, gentle swells
+  talus: 6.5, // erosion: steepest drop between neighbouring tiles, in levels
+  erosionPasses: 24,
   riverQuantile: 0.978, // fraction of land tiles below river threshold
   lakeBudget: 0.02, // max lake share of land
 };
@@ -82,6 +87,47 @@ function makeBlobs(rng: Rng, W: number, H: number, layout: string, landFrac: num
     for (const p of place(k, W * 0.14, H * 0.18)) blobs.push(mk(p, r * rng.range(0.8, 1.2), rng.range(1.0, 1.4)));
   }
   return blobs;
+}
+
+/**
+ * Thermal erosion: wherever a tile stands more than `talus` levels above a land neighbour, slide some of
+ * the excess downhill. Turns sheer columns into continuous slopes without flattening the summits.
+ */
+function erode(E: Float32Array, land: Uint8Array, W: number, H: number, talus: number, passes: number): void {
+  const n = W * H;
+  const delta = new Float32Array(n);
+  const nb = new Int32Array(8);
+  const over = new Float32Array(8);
+  for (let pass = 0; pass < passes; pass++) {
+    delta.fill(0);
+    for (let y = 1; y < H - 1; y++) {
+      for (let x = 1; x < W - 1; x++) {
+        const i = y * W + x;
+        if (!land[i]) continue;
+        let k = 0;
+        let total = 0;
+        let worst = 0;
+        for (let dy = -1; dy <= 1; dy++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            if (!dx && !dy) continue;
+            const j = i + dy * W + dx;
+            if (!land[j]) continue;
+            const excess = E[i] - E[j] - (dx && dy ? talus * 1.4142 : talus);
+            if (excess <= 0) continue;
+            nb[k] = j;
+            over[k++] = excess;
+            total += excess;
+            if (excess > worst) worst = excess;
+          }
+        }
+        if (!k) continue;
+        const moved = worst * 0.4;
+        delta[i] -= moved;
+        for (let m = 0; m < k; m++) delta[nb[m]] += (moved * over[m]) / total;
+      }
+    }
+    for (let i = 0; i < n; i++) E[i] += delta[i];
+  }
 }
 
 /** Chamfer distance to the nearest source tile (source tiles = 0). */
@@ -210,7 +256,9 @@ export function generateWorld(world: World, rng: Rng, opts: WorldgenOpts = {}): 
   const nHills = new Simplex2(seed());
   const nZone = new Simplex2(seed());
   const nRidge = new Simplex2(seed());
-  const nPlat = new Simplex2(seed());
+  const nUpland = new Simplex2(seed());
+  const nSummit = new Simplex2(seed());
+  const nTrench = new Simplex2(seed());
   const nTemp = new Simplex2(seed());
   const nMoist = new Simplex2(seed());
   const nFlora = new Simplex2(seed());
@@ -286,35 +334,42 @@ export function generateWorld(world: World, rng: Rng, opts: WorldgenOpts = {}): 
   const dWater = distTransform(land, W, H); // water tiles: distance to land (>=1)
 
   const E = new Float32Array(n); // continuous elevation in height levels
+  // Above the knee, heights are compressed smoothly so summits keep their shape instead of clipping flat.
+  const knee = SEA_LEVEL + 66;
+  const headroom = MAX_HEIGHT - knee;
   for (let y = 0; y < H; y++) {
     for (let x = 0; x < W; x++) {
       const i = y * W + x;
+      const px = wx[i];
+      const py = wy[i];
       if (!land[i]) {
+        // a shallow shelf, then a long fall to the abyss, cut by deep trenches
         const d = dWater[i];
-        let depth = d <= 1 ? 1 : d <= 4 ? 1 + (d - 1) * 0.4 : 2.2 + (d - 4) * 0.42;
-        depth += fbm(nDepth, x / 18, y / 18, 2) * 1.1;
-        depth = clamp(depth, 1, 8);
-        E[i] = SEA_LEVEL - depth;
+        let depth = d <= 1 ? 1.5 : d <= 4 ? 1.5 + (d - 1) * 1.1 : 4.8 + (d - 4) * 0.85;
+        depth += fbm(nDepth, x / 18, y / 18, 2) * 2.5 * smoothstep(1, 6, d);
+        depth += Math.pow(ridged(nTrench, px / 55, py / 55, 3), 3) * 15 * smoothstep(4, 14, d);
+        E[i] = SEA_LEVEL - clamp(depth, 1, SEA_LEVEL);
         continue;
       }
       const dl = dLand[i] - 1;
-      const px = wx[i];
-      const py = wy[i];
-      const base = TUNING.coastalRamp * smoothstep(0, 22, dl) + 0.25;
-      const hills = fbm01(nHills, x / 20, y / 20, 4) * TUNING.hillAmp * (0.35 + 0.65 * smoothstep(0, 8, dl));
-      const plat = smoothstep(0.55, 0.6, fbm01(nPlat, x / 42, y / 42, 3)) * TUNING.plateauAmp * smoothstep(3, 10, dl);
+      const base = TUNING.coastalRamp * smoothstep(0, 24, dl) + 0.4;
+      const hills = fbm01(nHills, px / 26, py / 26, 4) * TUNING.hillAmp * (0.3 + 0.7 * smoothstep(0, 10, dl));
+      const upland = smoothstep(0.38, 0.78, fbm01(nUpland, x / 58, y / 58, 3)) * TUNING.uplandAmp * smoothstep(2, 16, dl);
       const zone =
-        smoothstep(TUNING.mountainZoneLo, TUNING.mountainZoneHi, fbm01(nZone, x / 70, y / 70, 3)) * smoothstep(3, 9, dl);
+        smoothstep(TUNING.mountainZoneLo, TUNING.mountainZoneHi, fbm01(nZone, x / 72, y / 72, 3)) * smoothstep(1, 16, dl);
       let mount = 0;
       if (zone > 0) {
-        const r = ridged(nRidge, px / 30, py / 30, 4);
-        mount = zone * TUNING.mountainAmp * Math.pow(smoothstep(0.28, 0.75, r), 1.15) + zone * 3 * r;
+        // a power curve (never saturating) keeps every ridge pointed; summit noise varies the peak heights
+        const r = ridged(nRidge, px / TUNING.ridgeScale, py / TUNING.ridgeScale, 4);
+        const summit = 0.6 + 0.8 * fbm01(nSummit, px / 21, py / 21, 2);
+        mount = zone * (TUNING.mountainAmp * Math.pow(r, TUNING.crestSharpness) * summit + TUNING.foothillAmp * r);
       }
-      E[i] = SEA_LEVEL + base + hills + plat + mount + fbm(nDetail, x / 8 + 50, y / 8 + 50, 2) * 0.6;
-      if (E[i] < SEA_LEVEL + 0.05) E[i] = SEA_LEVEL + 0.05;
-      if (E[i] > MAX_HEIGHT + 0.4) E[i] = MAX_HEIGHT + 0.4;
+      let e = SEA_LEVEL + base + hills + upland + mount + fbm(nDetail, x / 9 + 50, y / 9 + 50, 2) * 0.9;
+      if (e > knee) e = knee + headroom * (1 - Math.exp(-(e - knee) / headroom));
+      E[i] = Math.max(e, SEA_LEVEL + 0.05);
     }
   }
+  erode(E, land, W, H, TUNING.talus, TUNING.erosionPasses);
 
   // ---------------- 3. moisture (pre-hydrology) ----------------
   const moist01 = new Float32Array(n);
@@ -334,7 +389,7 @@ export function generateWorld(world: World, rng: Rng, opts: WorldgenOpts = {}): 
           rain[i] = c;
         } else {
           const dh = Math.max(0, E[i] - prev);
-          const precip = c * (0.02 + 0.07 * dh);
+          const precip = c * (0.02 + 0.035 * dh);
           c = Math.max(0, c - precip) + 0.0035;
           if (c > 1) c = 1;
           rain[i] = Math.min(1, c * 0.8 + Math.min(0.45, precip * 4));
@@ -420,18 +475,11 @@ export function generateWorld(world: World, rng: Rng, opts: WorldgenOpts = {}): 
     }
   }
 
-  // heights from filled elevation (monotone along flow by construction)
-  const h = world.height;
-  for (let i = 0; i < n; i++) {
-    if (land[i]) h[i] = clamp(Math.max(SEA_LEVEL, Math.round(fill[i])), SEA_LEVEL, MAX_HEIGHT);
-    else h[i] = clamp(Math.round(E[i]), 0, SEA_LEVEL - 1);
-  }
-
   // lakes: kept depressions
   const isLake = new Uint8Array(n);
   {
     const depr = new Uint8Array(n);
-    for (let i = 0; i < n; i++) if (land[i] && fill[i] - E[i] > 0.35) depr[i] = 1;
+    for (let i = 0; i < n; i++) if (land[i] && fill[i] - E[i] > 0.3) depr[i] = 1;
     const dc = components(depr, 1, W, H);
     let landCount = 0;
     for (let i = 0; i < n; i++) landCount += land[i];
@@ -446,6 +494,33 @@ export function generateWorld(world: World, rng: Rng, opts: WorldgenOpts = {}): 
       budget -= dc.sizes[k];
     }
     for (let i = 0; i < n; i++) if (depr[i] && keep.has(dc.label[i])) isLake[i] = 1;
+  }
+
+  // Heights. Only kept lakes are flat. Every other hollow keeps its natural shape: instead of filling it
+  // (which leaves a plateau at the rim height) a channel is cut through the rim so water still runs out.
+  const h = world.height;
+  {
+    const surf = Float32Array.from(E);
+    const rim = new Float32Array(n); // lowest level a lake shore may be cut to
+    for (let i = 0; i < n; i++) {
+      if (!isLake[i]) continue;
+      surf[i] = fill[i];
+      const x = i % W;
+      for (const j of [x > 0 ? i - 1 : -1, x < W - 1 ? i + 1 : -1, i - W, i + W]) {
+        if (j >= 0 && j < n && land[j] && !isLake[j]) rim[j] = Math.max(rim[j], fill[i]);
+      }
+    }
+    for (let i = 0; i < n; i++) if (rim[i] > surf[i]) surf[i] = rim[i];
+    // upstream tiles first, so each cut carries on downstream
+    for (let k = order.length - 1; k >= 0; k--) {
+      const i = order[k];
+      const to = flowTo[i];
+      if (to >= 0 && land[to] && !isLake[to] && surf[to] > surf[i]) surf[to] = Math.max(surf[i], rim[to]);
+    }
+    for (let i = 0; i < n; i++) {
+      if (land[i]) h[i] = clamp(Math.round(surf[i]), SEA_LEVEL, MAX_HEIGHT);
+      else h[i] = clamp(Math.round(E[i]), 0, SEA_LEVEL - 1);
+    }
   }
 
   // flow accumulation
@@ -497,7 +572,7 @@ export function generateWorld(world: World, rng: Rng, opts: WorldgenOpts = {}): 
     let attempts = 0;
     while (lakes < want && attempts++ < 400) {
       const i = rng.int(0, n - 1);
-      if (!land[i] || isLake[i] || river[i] === 0 || h[i] <= SEA_LEVEL + 1 || h[i] >= MOUNTAIN_LEVEL - 4) continue;
+      if (!land[i] || isLake[i] || river[i] === 0 || h[i] <= SEA_LEVEL + 2 || h[i] >= MOUNTAIN_LEVEL - 6) continue;
       const x = i % W;
       const y = (i / W) | 0;
       if (x < 4 || y < 4 || x > W - 5 || y > H - 5) continue;
@@ -505,7 +580,7 @@ export function generateWorld(world: World, rng: Rng, opts: WorldgenOpts = {}): 
       const cells: number[] = [i];
       for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1]]) {
         const j = (y + dy) * W + (x + dx);
-        if (land[j] && !isLake[j] && h[j] >= h[i] && h[j] <= h[i] + 1 && rng.next() < 0.7) cells.push(j);
+        if (land[j] && !isLake[j] && h[j] >= h[i] && h[j] <= h[i] + 2 && rng.next() < 0.7) cells.push(j);
       }
       if (cells.length < 3) continue;
       // lake tiles sit at the lowest level of the blob; nothing around may be lower (so it stays enclosed)
@@ -554,7 +629,8 @@ export function generateWorld(world: World, rng: Rng, opts: WorldgenOpts = {}): 
     for (let x = 0; x < W; x++) {
       const i = y * W + x;
       const lvl = Math.max(0, h[i] - SEA_LEVEL);
-      let t = lat + fbm(nTemp, x / 55, y / 55, 3) * 0.08 - lvl * 0.0115 + tempShift * 0.2;
+      // colder with altitude, capped so the tallest peaks do not freeze the whole scale
+      let t = lat + fbm(nTemp, x / 55, y / 55, 3) * 0.08 - Math.min(0.34, lvl * 0.0075) + tempShift * 0.2;
       if (!land[i]) t += 0.03; // oceans are milder
       temp[i] = clamp(Math.round(t * 255), 0, 255);
       let m = (moist01[i] - 0.05) * 1.15;
@@ -582,7 +658,7 @@ export function generateWorld(world: World, rng: Rng, opts: WorldgenOpts = {}): 
       if (h[i] < SEA_LEVEL) {
         const nearLand =
           (x > 0 && h[i - 1] >= SEA_LEVEL) || (x < W - 1 && h[i + 1] >= SEA_LEVEL) || (y > 0 && h[i - W] >= SEA_LEVEL) || (y < H - 1 && h[i + W] >= SEA_LEVEL);
-        biome[i] = SEA_LEVEL - h[i] <= 2 || nearLand ? Biome.Coast : Biome.Ocean;
+        biome[i] = SEA_LEVEL - h[i] <= COAST_DEPTH || nearLand ? Biome.Coast : Biome.Ocean;
       } else if (isLake[i]) biome[i] = Biome.Lake;
       else biome[i] = classifyLand(h[i], temp[i], moist[i], seaAdj(x, y));
     }
@@ -591,7 +667,7 @@ export function generateWorld(world: World, rng: Rng, opts: WorldgenOpts = {}): 
   // volcanic wasteland patches near the highest peaks
   {
     const peaks: number[] = [];
-    for (let i = 0; i < n; i++) if (h[i] >= MOUNTAIN_LEVEL + 2 && biome[i] !== Biome.Ice) peaks.push(i);
+    for (let i = 0; i < n; i++) if (h[i] >= MOUNTAIN_LEVEL + 4 && biome[i] !== Biome.Ice) peaks.push(i);
     const count = peaks.length ? 1 + Math.floor(n / 30000) : 0;
     for (let k = 0; k < count; k++) {
       const c = peaks[rng.int(0, peaks.length - 1)];
@@ -649,7 +725,7 @@ export function generateWorld(world: World, rng: Rng, opts: WorldgenOpts = {}): 
           fl = patch > 0.78 ? 1 : 0;
           break;
         case Biome.Mountain:
-          fl = h[i] <= MOUNTAIN_LEVEL + 2 && patch > 0.6 ? 1 : 0;
+          fl = h[i] <= MOUNTAIN_LEVEL + 4 && patch > 0.6 ? 1 : 0;
           break;
         case Biome.Desert:
           fl = 0;
@@ -661,7 +737,7 @@ export function generateWorld(world: World, rng: Rng, opts: WorldgenOpts = {}): 
       const [lo, hi] = FERT_RANGE[b];
       const ideal = 1 - Math.abs(m - 0.5) * 1.6;
       let q = 0.4 * fbm01(nFert, x / 9, y / 9, 3) + 0.4 * clamp(ideal, 0, 1) + (dRiver[i] <= 1.5 ? 0.25 : dRiver[i] <= 3 ? 0.1 : 0);
-      if (h[i] > SEA_LEVEL + 10) q *= 0.8;
+      if (h[i] > SEA_LEVEL + 15) q *= 0.8;
       fert[i] = clamp(Math.round(lo + (hi - lo) * clamp(q, 0, 1)), lo, hi);
     }
   }

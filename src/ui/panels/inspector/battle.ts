@@ -4,6 +4,7 @@ import type { Battle, EntityRef, Id, Regiment } from '../../../core/types';
 import { formatDate, hexCss } from '../../../core/util';
 import {
   KIND_NAME,
+  regimentKindName,
   KIND_ORDER,
   STATE_LABEL,
   battleDay,
@@ -57,7 +58,7 @@ function regimentRow(env: Env, b: Battle, r: Regiment, color: number, map: Battl
     h('div', { class: 'wp-reg-b' }, men, stateChip),
     mor,
   );
-  env.shell.tooltip(row, () => `${r.name}\n${KIND_NAME[r.kind] ?? r.kind} - ${STATE_LABEL[r.state] ?? r.state}\nMen ${r.men} / ${r.startMen}, morale ${Math.round(r.morale)}, fatigue ${Math.round(r.fatigue)}\nKills ${r.kills}${r.hasGeneral ? '\nThe general fights here.' : ''}\n(click to look at it)`);
+  env.shell.tooltip(row, () => `${r.name}\n${regimentKindName(r)} - ${STATE_LABEL[r.state] ?? r.state}\nMen ${r.men} / ${r.startMen}, morale ${Math.round(r.morale)}, fatigue ${Math.round(r.fatigue)}\nKills ${r.kills}${r.hasGeneral ? '\nThe general fights here.' : ''}\n(click to look at it)`);
   row.addEventListener('mouseenter', () => (map.hot = r.id));
   row.addEventListener('mouseleave', () => {
     if (map.hot === r.id) map.hot = null;

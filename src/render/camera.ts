@@ -13,9 +13,10 @@ export const SP = Math.sin(PITCH);
 export const CP = Math.cos(PITCH);
 /** Height of the plane the look-at point sits on. */
 export const REF_Y = SEA_LEVEL * HEIGHT_STEP + 0.6;
-export const CAM_DIST = 150;
+// far enough back that the near plane never cuts the corner of the largest map
+export const CAM_DIST = 600;
 export const CAM_NEAR = 1;
-export const CAM_FAR = 400;
+export const CAM_FAR = 1300;
 const PAN_SPEED_ART = 150; // art px / s
 
 export interface GroundPt {

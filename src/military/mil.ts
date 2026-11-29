@@ -2,6 +2,7 @@
 
 import type { Ctx } from '../core/api';
 import type { Army, ArmyState, Id, Settlement, War, WarResult, World } from '../core/types';
+import { agePower } from './tech';
 
 export const ARMY_SPEED = 0.35;
 export const CELL = 4;
@@ -43,6 +44,8 @@ export interface ArmyExt {
   homes: Record<number, number>;
   baseQuality: number;
   baseMorale: number;
+  /** Tech age of the army's equipment, refreshed as its realm advances. */
+  tech: number;
   born: number;
   nextPlan: number;
   intent: string;
@@ -165,6 +168,7 @@ export function ax(a: Army): ArmyExt {
     e.stuck ??= 0;
     e.avoid ??= {};
   }
+  e.tech ??= 0;
   return e as ArmyExt;
 }
 
@@ -241,7 +245,7 @@ const ORD = ['First', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth', 'Seventh', 
 export const ordinal = (n: number): string => ORD[n - 1] ?? `${n}th`;
 
 export function armyPower(a: Army): number {
-  return a.soldiers * a.quality * (0.5 + a.morale / 200);
+  return a.soldiers * a.quality * agePower(ax(a).tech) * (0.5 + a.morale / 200);
 }
 
 // ---- spatial hash ----

@@ -61,6 +61,17 @@ export const T = {
   CONTACT_GAP: 0.3,
   /** Morale lost per percent of men lost in a step. */
   CASUALTY_MORALE: 2.1,
+  /** Ranged ages: kills per man per step with a weapon of power 1 at close range in the open. */
+  FIRE_BASE: 0.009,
+  /** Steps without moving after which foot of a ranged age count as dug in, and the fire that still gets through. */
+  DIG_IN_STEPS: 5,
+  DUG_IN: 0.8,
+  /** Morale a regiment of a ranged age recovers per step while it is only being shot at. */
+  FIRE_DISCIPLINE: 0.12,
+  /** Below this morale an enemy invites the finishing assault. */
+  ASSAULT_MORALE: 42,
+  /** Volleys kept for the renderer when most of the field is shooting. */
+  VOLLEYS_KEPT_FIRE: 32,
   /** Hard cap on field battle length in steps (25 days). */
   MAX_STEPS: 150,
   /** Hard cap on an assault in steps (12 days). */

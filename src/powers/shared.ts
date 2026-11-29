@@ -35,7 +35,7 @@ export interface Impl {
   run(env: Env, use: PowerUse): PowerResult;
 }
 
-export const MAX_SLOPE = 3;
+export const MAX_SLOPE = 7;
 
 export const ok = (message?: string): PowerResult => (message ? { ok: true, message } : { ok: true });
 export const fail = (message: string): PowerResult => ({ ok: false, message });

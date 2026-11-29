@@ -32,6 +32,9 @@ export interface RegExt {
   dir: number;
   /** Frontage before casualties. */
   f0: number;
+  /** Step in which the regiment last moved, and how many steps it has stood still (absent in old saves). */
+  moved?: number;
+  still?: number;
   /** Home position (deployment slot / wing anchor). */
   hx: number;
   hy: number;

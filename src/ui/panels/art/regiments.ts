@@ -1,5 +1,6 @@
 // Pixel glyphs for regiment kinds and the live tactical minimap of a battlefield.
 
+import { SEA_LEVEL } from '../../../core/constants';
 import type { Battle, Id, Regiment, RegimentKind, World } from '../../../core/types';
 import { hexCss } from '../../../core/util';
 import { cached, Grid, lum, mix, shade } from './grid';
@@ -195,7 +196,7 @@ export class BattleMap {
         if (Math.hypot(tx + 0.5 - b.x, ty + 0.5 - b.y) > b.radius + 0.7) continue;
         const i = ty * w.width + tx;
         let c = biomeColor(w.biome[i]);
-        c = shade(c, ((w.height[i] ?? 10) - 14) * 0.012 - 0.12);
+        c = shade(c, ((w.height[i] ?? SEA_LEVEL + 3) - (SEA_LEVEL + 9)) * 0.008 - 0.12);
         if (w.river[i] > 0) c = mix(c, 0x4f93d1, 0.7);
         if (w.structure[i] > 0) c = mix(c, 0xb09a78, 0.45);
         g.fillStyle = hexCss(c);

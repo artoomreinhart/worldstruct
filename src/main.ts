@@ -81,7 +81,8 @@ function defaultOpts(): NewGameOpts {
   const size = (params.get('size') as keyof typeof WORLD_SIZES) || 'medium';
   const dims = WORLD_SIZES[size] ?? WORLD_SIZES.medium;
   const seed = Number(params.get('seed')) || Math.floor(Math.random() * 2 ** 31);
-  return { seed, width: dims.width, height: dims.height, tribes: dims.tribes, name: 'Terra Nova' };
+  const startEra = Number(params.get('era')) || 0;
+  return { seed, width: dims.width, height: dims.height, tribes: dims.tribes, startEra, name: 'Terra Nova' };
 }
 
 let last = performance.now();
@@ -144,6 +145,21 @@ window.addEventListener('resize', () => renderer?.resize());
     view.setCamera({ x: found.x, y: found.y, zoom: params.has('zoom') ? Number(params.get('zoom')) : 6 });
     view.focus(found.x, found.y, true);
     view.setSelection({ type: 'battle', id: found.id });
+  }
+  // ?look=peak opens looking at the highest mountain, ?look=city at the largest city (&zoom=0..7).
+  const look = params.get('look');
+  if ((look === 'peak' || look === 'city') && view) {
+    const { width, height, settlements } = first.world;
+    let top = 0;
+    for (let i = 1; i < height.length; i++) if (height[i] > height[top]) top = i;
+    let x = top % width;
+    let y = Math.floor(top / width);
+    if (look === 'city') {
+      const city = [...settlements.values()].sort((p, q) => q.pop - p.pop)[0];
+      if (city) ({ x, y } = city);
+    }
+    view.setCamera({ x, y, zoom: params.has('zoom') ? Number(params.get('zoom')) : look === 'city' ? 6 : 3 });
+    view.focus(x, y, true);
   }
 }
 requestAnimationFrame(frame);

@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Worldstruct battle harness</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: #0b0d14; overflow: hidden; }
+      #viewport { position: fixed; inset: 0; }
+      #hud { position: fixed; left: 8px; bottom: 6px; color: #cfe; font: 12px monospace; text-shadow: 0 0 3px #000; white-space: pre; pointer-events: none; }
+    </style>
+  </head>
+  <body>
+    <div id="viewport"></div>
+    <div id="hud"></div>
+    <!--
+      The scripted tactical battle on a bare meadow, independent of the synthetic world of render.html.
+      ?age=0..5 &age2=0..5  tech age of the sides      ?bt=<fake days to skip>  ?tps=<fake days per second>
+      ?prerun=<seconds to play before the first frame>  ?zoom=0..7  ?rot=0..3  ?dx= ?dy=  ?bang=<radians>  ?cull=0..1
+      ?gallery=units|props &age=0..5   a contact sheet of the models (add &zoom=64 &scale=3)
+    -->
+    <script type="module">
+      import * as THREE from 'three';
+      import { Biome, SEA_LEVEL, TECH_AGE_NAMES, UNIT_NAMES } from '/src/core/constants.ts';
+      import { EventBus } from '/src/core/events.ts';
+      import { createEmptyWorld } from '/src/core/world.ts';
+      import { createRenderer } from '/src/render/index.ts';
+      import { buildBattleSim } from '/src/render/dev/battle.ts';
+      import { createModelLibrary } from '/src/render/models/index.ts';
+      import { createSharedUniforms, createSolidMaterial, setLightFromYaw } from '/src/render/materials.ts';
+
+      const q = new URLSearchParams(location.search);
+      const num = (k, d) => (q.has(k) ? Number(q.get(k)) : d);
+      const hud = document.getElementById('hud');
+      const fail = (e) => {
+        hud.style.cssText += ';top:0;bottom:auto;background:#900;color:#fff;padding:10px;z-index:99';
+        hud.textContent += String(e?.stack ?? e) + '\n';
+      };
+      window.addEventListener('error', (e) => fail(e.error ?? e.message));
+      window.addEventListener('unhandledrejection', (e) => fail(e.reason));
+
+      function gallery(which) {
+        const age = num('age', 1);
+        const lib = createModelLibrary();
+        const rows = which === 'props'
+          ? [
+              [0, 1, 2, 3, 4].map((v) => ({ kind: 'corpse', variant: v, label: 'corpse ' + v })),
+              [0, 1, 2, 3, 4, 5].map((v) => ({ kind: 'projectile', variant: v, label: 'projectile ' + v })),
+              ['army', 'army_rebel', 'siege_camp', 'regiment_banner'].map((k) => ({ kind: k, variant: 0, label: k })),
+            ]
+          : Object.entries({
+              infantry: 'soldier_infantry', spearmen: 'soldier_spear', archers: 'soldier_archer', skirmishers: 'soldier_skirmisher',
+              cavalry: 'soldier_cavalry', horse_archers: 'soldier_horse_archer', guard: 'soldier_guard', general: 'soldier_general',
+            }).map(([role, kind]) => [0, 1, 2].map((p) => ({ kind, variant: p, label: (UNIT_NAMES[role]?.[age] ?? 'General') + ' ' + ['ready', 'moving', 'attacking'][p] })));
+        // two units side by side per line on the unit sheet
+        const perLine = which === 'props' ? 1 : 2;
+        const lines = [];
+        for (let i = 0; i < rows.length; i += perLine) lines.push(rows.slice(i, i + perLine).flatMap((r, j) => r.map((c, n) => ({ ...c, gap: n === 0 && j > 0 ? 0.5 : 0 }))));
+
+        const scale = num('scale', 3);
+        const zoom = num('zoom', 56);
+        const ppu = zoom * Math.SQRT1_2;
+        const wa = Math.floor(innerWidth / scale), ha = Math.floor(innerHeight / scale);
+        const renderer = new THREE.WebGLRenderer({ antialias: false });
+        renderer.setPixelRatio(1);
+        renderer.setSize(wa, ha, false);
+        renderer.domElement.style.cssText = `width:${wa * scale}px;height:${ha * scale}px;image-rendering:pixelated`;
+        document.getElementById('viewport').appendChild(renderer.domElement);
+        renderer.setClearColor(0x6f9a4c, 1);
+        const scene = new THREE.Scene();
+        const shared = createSharedUniforms();
+        const mat = createSolidMaterial(shared, { tint: true });
+        // drawn straight to the canvas here (no blit pass), so encode to sRGB in the shader
+        mat.fragmentShader = mat.fragmentShader.replace('gl_FragColor = vec4(c, 1.0);', 'gl_FragColor = vec4(pow(max(c, 0.0), vec3(1.0 / 2.2)), 1.0);');
+        const yaw = Math.PI / 4;
+        setLightFromYaw(shared, yaw);
+        const cam = new THREE.OrthographicCamera(-wa / 2 / ppu, wa / 2 / ppu, ha / 2 / ppu, -ha / 2 / ppu, 0.1, 200);
+        const pitch = Math.PI / 6;
+        cam.position.set(Math.sin(yaw) * Math.cos(pitch) * 50, Math.sin(pitch) * 50, Math.cos(yaw) * Math.cos(pitch) * 50);
+        cam.lookAt(0, 0, 0);
+        const right = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
+        const toward = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw));
+        const colW = wa / ppu / Math.max(...lines.map((l) => l.length + 0.9));
+        const rowH = ha / ppu / lines.length;
+        const turn = num('turn', -0.35);
+        lines.forEach((line, r) => {
+          const gaps = line.reduce((a, c) => a + c.gap, 0);
+          let x = -(line.length - 1 + gaps) / 2;
+          line.forEach((c, i) => {
+            x += c.gap;
+            const geo = lib.get({ kind: c.kind, variant: c.variant, level: 1, age });
+            const mesh = new THREE.InstancedMesh(geo, mat, 1);
+            // blue side and red side alternate by line so the realm colour can be judged
+            mesh.setColorAt(0, new THREE.Color((r & 1) === 0 ? 0xd8443c : 0x3c74e0));
+            const sx = (x + i) * colW;
+            const sy = ((lines.length - 1) / 2 - r) * rowH - 0.3;
+            const pos = right.clone().multiplyScalar(sx).addScaledVector(toward, -sy / Math.sin(pitch));
+            const m = new THREE.Matrix4().makeRotationY(turn);
+            m.setPosition(pos);
+            mesh.setMatrixAt(0, m);
+            mesh.frustumCulled = false;
+            scene.add(mesh);
+            const tag = document.createElement('div');
+            tag.textContent = c.label;
+            tag.style.cssText = `position:fixed;font:11px monospace;color:#fff;text-shadow:0 0 3px #000;transform:translateX(-50%);white-space:nowrap;left:${(wa / 2 + sx * ppu) * scale}px;top:${(ha / 2 - (sy - 0.3) * ppu) * scale}px`;
+            document.body.appendChild(tag);
+          });
+        });
+        const draw = () => {
+          renderer.render(scene, cam);
+          requestAnimationFrame(draw);
+        };
+        draw();
+        hud.textContent = 'tech age ' + age + ': ' + TECH_AGE_NAMES[age];
+      }
+
+      function battle() {
+        const W = 96, H = 80;
+        const world = createEmptyWorld(1, W, H, 'Meadow');
+        world.biome.fill(Biome.Grassland);
+        world.height.fill(SEA_LEVEL + 3);
+        world.temperature.fill(140);
+        world.moisture.fill(110);
+        for (const [id, color] of [[1, 0xd8443c], [3, 0x3c74e0]]) {
+          world.realms.set(id, { id, color, name: id === 1 ? 'Red' : 'Blue', liegeId: null, vassalIds: [], settlementIds: [], capitalId: -1, cultureId: -1, religionId: -1, destroyedTick: null, rank: 2 });
+        }
+        const sim = buildBattleSim(world, { angle: num('bang', 0) });
+        const tps = num('tps', 0.45);
+        if (q.has('bt')) sim.jump(num('bt', 0));
+        const renderer = createRenderer({ world, events: new EventBus() });
+        renderer.mount(document.getElementById('viewport'));
+        const zoomLevels = [4, 6, 8, 12, 16, 24, 32, 48];
+        const zoom = num('zoom', 5);
+        renderer.setCamera({ x: sim.cx + num('dx', 0), y: sim.cy + num('dy', 0), zoom, rotation: num('rot', 0) });
+        for (let i = 0, n = Math.round(num('prerun', 0) * 30); i < n; i++) {
+          sim.update(1 / 30, tps);
+          renderer.render(1 / 30);
+        }
+        // ?cull=0.5 fells that share of every regiment at once, to look at the fallen and the wrecks of an age
+        if (q.has('cull')) {
+          for (const r of sim.battle.regiments) r.men = Math.max(1, r.men * (1 - num('cull', 0.5)));
+          for (let i = 0; i < 45; i++) renderer.render(1 / 30);
+        }
+        window.harness = { world, renderer, sim, zoomLevels };
+        let last = performance.now();
+        const frame = (now) => {
+          try {
+            const dt = Math.min(0.1, (now - last) / 1000);
+            last = now;
+            sim.update(dt, tps);
+            renderer.render(dt);
+            const ages = [0, 1].map((side) => sim.battle.regiments.find((r) => r.side === side)?.age ?? 0);
+            hud.textContent = `${TECH_AGE_NAMES[ages[0]]} (red) v ${TECH_AGE_NAMES[ages[1]]} (blue)  day ${sim.day().toFixed(1)} ${sim.battle.phase}`;
+          } catch (e) {
+            fail(e);
+            return;
+          }
+          requestAnimationFrame(frame);
+        };
+        requestAnimationFrame(frame);
+      }
+
+      try {
+        if (q.has('gallery')) gallery(q.get('gallery'));
+        else battle();
+      } catch (e) {
+        fail(e);
+      }
+    </script>
+  </body>
+</html>

@@ -5,6 +5,7 @@ import type { Army, Settlement, War } from '../core/types';
 import { clamp } from '../core/util';
 import { hasPath, goToFriendly, nearestFriendly, pathTo, releaseSiege } from './move';
 import { onArrive } from './siege';
+import { agePower, realmAge } from './tech';
 import {
   activeWar,
   armyPower,
@@ -36,6 +37,7 @@ export function planArmy(m: Mil, a: Army): void {
   const t = world.tick;
   const e = ax(a);
   e.nextPlan = t + 5;
+  e.tech = realmAge(world, a.realmId);
   const war = activeWar(world, a.warId);
   if (!war) return;
   const side = sideIn(war, a.realmId);
@@ -181,7 +183,8 @@ function marchOnSettlement(m: Mil, a: Army, war: War, side: Side, enemySide: Sid
         if (targets.has(sid)) value *= a.isRebel ? 4 : 2.5;
         if (sideIn(war, s.realmId) === side) value *= 2.2; // liberation
         if (raid) value *= 1 + clamp(s.wealth / 300, 0, 2);
-        const resist = (s.garrison + 15 + s.fortLevel * 25 + s.manpower * 0.1) / power;
+        const walls = (s.garrison + 15 + s.fortLevel * 25 + s.manpower * 0.1) * agePower(realmAge(world, s.occupiedBy ?? s.realmId));
+        const resist = walls / power;
         let score = value / (1 + d / 12) / (1 + resist * 1.5);
         score *= 1 + 0.8 * Math.min(2, votes.get(sid) ?? 0);
         if (sid === a.targetSettlementId && e.intent === 'siege') score *= 1.4;

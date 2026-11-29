@@ -1,7 +1,7 @@
 // Game = world + context + installed modules + the tick loop. Used by the browser app and headless runs.
 
 import type { Apis, Ctx, ModuleInstall, SpawnTribeOpts, System, WorldgenOpts } from './api';
-import { DAYS_PER_MONTH, DAYS_PER_YEAR } from './constants';
+import { DAYS_PER_MONTH, DAYS_PER_YEAR, MAX_ERA } from './constants';
 import { EventBus } from './events';
 import { inBounds, isWater, markAllDirty } from './grid';
 import { Rng } from './rng';
@@ -30,12 +30,14 @@ export interface NewGameOpts {
   tribes: number;
   worldgen?: WorldgenOpts;
   sandbox?: boolean;
+  /** Era every starting people begins in (index into ERA_NAMES, default 0 = Stone Age). */
+  startEra?: number;
 }
 
 export const WORLD_SIZES = {
-  small: { width: 128, height: 96, tribes: 8 },
-  medium: { width: 192, height: 128, tribes: 14 },
-  large: { width: 256, height: 176, tribes: 22 },
+  small: { width: 192, height: 128, tribes: 12 },
+  medium: { width: 288, height: 192, tribes: 24 },
+  large: { width: 384, height: 256, tribes: 36 },
 } as const;
 
 export function createGame(world: World, modules: ModuleInstall[]): Game {
@@ -110,7 +112,12 @@ export function newGame(opts: NewGameOpts, modules: ModuleInstall[]): Game {
   markAllDirty(world);
   const minDist = Math.max(8, Math.floor(Math.sqrt((opts.width * opts.height) / Math.max(1, opts.tribes)) * 0.55));
   const sites = ctx.api.worldgen.findSpawnSites(opts.tribes, minDist) ?? [];
-  for (const site of sites) ctx.spawnTribe(site.x, site.y);
+  const startEra = Math.max(0, Math.min(MAX_ERA, Math.floor(opts.startEra ?? 0)));
+  for (const site of sites) {
+    // advanced peoples arrive in greater numbers
+    const home = ctx.spawnTribe(site.x, site.y, startEra > 0 ? { pop: 90 + startEra * 45 } : {});
+    if (home && startEra > 0) for (const id of Object.keys(home.cultures)) ctx.api.culture.advanceToEra(Number(id), startEra);
+  }
   ctx.chronicle({
     category: 'divine',
     importance: 3,

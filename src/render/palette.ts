@@ -59,7 +59,8 @@ export function naturalTop(biome: number, h: number, r1: number, r2: number): RG
     c = scaleRGB(c, 0.94 + e * 0.16);
     if (biome !== Biome.Ice && biome !== Biome.Tundra) {
       if (h >= SNOW_LEVEL) c = mixRGB(c, r2 > 0.5 ? SNOW : SNOW_SHADE, 0.92);
-      else if (h === SNOW_LEVEL - 1) c = mixRGB(c, r2 > 0.55 ? SNOW : c, 0.55);
+      // ragged snow line: patchier the further below the cap
+      else if (h >= SNOW_LEVEL - 5 && r2 > (SNOW_LEVEL - h) * 0.17) c = mixRGB(c, SNOW, 0.6);
     }
   }
   return scaleRGB(c, 0.97 + r2 * 0.06);
@@ -118,9 +119,9 @@ export function sideColor(biome: number, level: number, depth: number, par: numb
   let c = set[Math.min(3, depth)];
   if (level < SEA_LEVEL) c = mixRGB(c, SIDE_SEABED[Math.min(3, depth)], 0.45);
   if (level >= SNOW_LEVEL && biome !== Biome.Ocean) c = mixRGB(c, SNOW_SHADE, 0.85);
-  else if (biome === Biome.Mountain && level >= SNOW_LEVEL - 2) c = mixRGB(c, SNOW_SHADE, 0.3);
+  else if (biome === Biome.Mountain && level >= SNOW_LEVEL - 5) c = mixRGB(c, SNOW_SHADE, 0.3);
   // alternate strata a little so the layers read
-  return scaleRGB(c, (level & 1 ? 0.93 : 1.0) * (0.97 + par * 0.06));
+  return scaleRGB(c, ((level >> 1) & 1 ? 0.93 : 1.0) * (0.97 + par * 0.06));
 }
 
 /** Heat ramp for the population / unrest map modes. t in 0..1. */

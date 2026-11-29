@@ -35,15 +35,15 @@ function shift(rate: number, lo: number, hi: number, shape: Shape = falloff, fir
   };
 }
 
-const raise = shift(0.6, 0, MAX_HEIGHT);
-const lower = shift(-0.6, 0, MAX_HEIGHT);
-const mountain = shift(1.4, 0, MAX_HEIGHT, peaky, 1.6);
-const dig = shift(-3, SEA_LEVEL - 3, MAX_HEIGHT);
+const raise = shift(1.2, 0, MAX_HEIGHT);
+const lower = shift(-1.2, 0, MAX_HEIGHT);
+const mountain = shift(3.6, 0, MAX_HEIGHT, peaky, 1.6);
+const dig = shift(-6, SEA_LEVEL - 12, MAX_HEIGHT);
 
 function flatten(env: Env, use: PowerUse) {
   const { world, stroke } = env;
   if (use.first || stroke.targetHeight < 0) {
-    stroke.targetHeight = inBounds(world, use.x, use.y) ? world.height[use.y * world.width + use.x] : SEA_LEVEL + 2;
+    stroke.targetHeight = inBounds(world, use.x, use.y) ? world.height[use.y * world.width + use.x] : SEA_LEVEL + 3;
   }
   const target = stroke.targetHeight;
   const edit = new HeightEdit(env);

@@ -6,6 +6,7 @@ import type { Army, Id, Realm, Settlement, War } from '../core/types';
 import { clamp, isAlive } from '../core/util';
 import { activeWar, ax, num, ordinal, sideIn, type Mil } from './mil';
 import { damageInBattle } from './tactical';
+import { realmAge } from './tech';
 
 export const LEVY_SHARE = 0.7;
 export const MAX_ARMIES_PER_WAR = 3;
@@ -15,7 +16,9 @@ export function realmBaseQuality(m: Mil, realm: Realm | undefined): number {
   if (!realm) return 1;
   const culture = m.world.cultures.get(realm.cultureId);
   const mod = num(m.ctx.api.culture.modifier(realm.cultureId, 'armyQuality'));
-  return 1 + mod + 0.08 * (culture?.era ?? 0);
+  // the pre-industrial eras refine the same weapons; later ages change the weapons themselves, which
+  // battles, sieges and strength estimates weigh by tech age (see tech.ts) instead of through quality
+  return 1 + mod + 0.08 * Math.min(5, culture?.era ?? 0);
 }
 
 function martialOf(m: Mil, leaderId: Id | null): number {
@@ -29,6 +32,7 @@ export function refreshQuality(m: Mil, a: Army): void {
   const e = ax(a);
   const realm = m.world.realms.get(a.realmId);
   e.baseQuality = realmBaseQuality(m, realm) * (a.isRebel ? 0.92 : 1);
+  e.tech = realmAge(m.world, a.realmId);
   a.quality = clamp(e.baseQuality + (martialOf(m, a.leaderId) - 8) * 0.012, 0.5, 2.4);
 }
 

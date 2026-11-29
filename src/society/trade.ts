@@ -4,6 +4,7 @@ import { Structure } from '../core/constants';
 import { findPath, markDirtyIndex } from '../core/grid';
 import { dominant } from '../core/util';
 import type { Id, Settlement } from '../core/types';
+import { tradeReachBonus } from './eras';
 import { settlementKey, type Soc } from './state';
 import { countUnits, MAX_CARAVANS, spawnUnit } from './units';
 
@@ -17,7 +18,11 @@ const hasDock = (s: Settlement): boolean => s.buildings[Structure.Dock] > 0;
 function linkOk(S: Soc, s: Settlement, o: Settlement): boolean {
   if (s.occupiedBy !== null || o.occupiedBy !== null) return false;
   const d = Math.hypot(s.x - o.x, s.y - o.y);
-  if (d > LAND_RANGE && !(d <= SEA_RANGE && hasDock(s) && hasDock(o))) return false;
+  if (d > LAND_RANGE) {
+    // railways and engines are only any use when both ends have them
+    const bonus = tradeReachBonus(Math.min(eraOf(S, s), eraOf(S, o)));
+    if (d > LAND_RANGE + bonus && !(d <= SEA_RANGE + 2 * bonus && hasDock(s) && hasDock(o))) return false;
+  }
   if (o.realmId !== s.realmId && S.ctx.api.military.areAtWar(s.realmId, o.realmId)) return false;
   return true;
 }
@@ -45,7 +50,7 @@ export function refreshLinks(S: Soc, s: Settlement): void {
     if (!linkOk(S, s, o)) unlink(s, o);
   }
   if (s.tradeLinks.length < MAX_LINKS) {
-    const cands = S.nearSettlements(s.x, s.y, SEA_RANGE)
+    const cands = S.nearSettlements(s.x, s.y, SEA_RANGE + 2 * tradeReachBonus(eraOf(S, s)))
       .filter((o) => o !== s && !s.tradeLinks.includes(o.id) && o.tradeLinks.length < MAX_LINKS_HARD && linkOk(S, s, o))
       .map((o) => ({ o, sc: Math.sqrt(o.pop) / (2 + Math.hypot(o.x - s.x, o.y - s.y)) }))
       .sort((a, b) => b.sc - a.sc);

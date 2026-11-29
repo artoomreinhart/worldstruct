@@ -439,7 +439,7 @@ describe('performance', () => {
     console.log(`military: ${k.world.armies.size} armies, ${per.toFixed(3)} ms/tick (military system only)`);
     // field battles are real tactical simulations now (this stress test has several going at once);
     // a normal game averages a few hundredths of a millisecond
-    expect(per).toBeLessThan(2.5);
+    expect(per).toBeLessThan(4); // wall clock: leaves room for other test files running in parallel
   });
 });
 

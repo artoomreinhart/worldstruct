@@ -6,6 +6,8 @@
 // `world.ext[moduleName]` or an entity's `ext` bag — never in module globals.
 // ============================================================================
 
+import type { ProjectileKind } from './constants';
+
 export type Id = number;
 
 export interface TilePos {
@@ -435,7 +437,7 @@ export interface Culture {
   traditions: string[];
   /** Unlocked innovation ids (culture.innovationInfo). */
   innovations: string[];
-  /** Technological era 0 Stone, 1 Bronze, 2 Iron, 3 Classical, 4 Medieval, 5 Renaissance. */
+  /** Technological era, an index into ERA_NAMES (0 Stone .. 5 Renaissance .. 10 Stellar). */
   era: number;
   archStyle: ArchStyle;
   genderLaw: GenderLaw;
@@ -704,6 +706,8 @@ export interface Regiment {
   state: RegimentState;
   /** Enemy regiment being shot at / charged / fought, else null. */
   targetId: Id | null;
+  /** Tech age of the army's equipment (see techAgeOfEra); absent in older saves = 0. */
+  age?: number;
   /** True for the regiment the side's general fights in. */
   hasGeneral: boolean;
   kills: number;
@@ -719,6 +723,8 @@ export interface Volley {
   step: number;
   /** Rough number of missiles (scales how many arcs are drawn). */
   count: number;
+  /** Absent = 'arrow'. */
+  proj?: ProjectileKind;
 }
 
 export interface BattleSide {
@@ -753,7 +759,7 @@ export interface Battle {
   /** sides[0] = attacker (the side that marched in), sides[1] = defender. */
   sides: [BattleSide, BattleSide];
   regiments: Regiment[];
-  /** Recent volleys only (capped ~16), oldest first. */
+  /** Recent volleys only (capped at 16, or 32 in the ranged ages), oldest first. */
   volleys: Volley[];
   winner: 0 | 1 | null;
 }
@@ -844,6 +850,8 @@ export interface GameEvents {
   religionCreated: { religionId: Id; parentId: Id | null };
   /** A settlement's majority culture / religion flipped. */
   settlementCultureChanged: { settlementId: Id; fromId: Id; toId: Id };
+  /** A culture reached a new technological era (looks and weapons may change). */
+  cultureEraAdvanced: { cultureId: Id; era: number };
   settlementReligionChanged: { settlementId: Id; fromId: Id; toId: Id };
   disaster: { kind: string; x: number; y: number; radius: number };
   /** Ask the renderer to play a visual effect. */

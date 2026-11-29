@@ -1,7 +1,7 @@
 // Blessings: timed modifiers and boons for settlements, realms and rulers.
 
 import type { PowerUse } from '../core/api';
-import { Structure } from '../core/constants';
+import { MAX_ERA, Structure } from '../core/constants';
 import { forEachInRadius, markDirtyRect } from '../core/grid';
 import { addMod, dominant, years } from '../core/util';
 import {
@@ -66,7 +66,7 @@ function inspiration(env: Env, use: PowerUse) {
   characters.addTrait(c.id, 'genius');
   characters.addModifier(c.id, {
     id: 'divine_inspiration',
-    label: 'Divine Inspiration',
+    label: 'Gift of Genius',
     untilTick: Infinity,
     effects: { learning: 3, stewardship: 2, diplomacy: 2, prestige: 25 },
   });
@@ -165,13 +165,40 @@ function enlighten(env: Env, use: PowerUse) {
   return ok();
 }
 
+/** Divine power needed to open the next age: dearer the further a people has already come. */
+export const NEW_AGE_COST = 150;
+export const NEW_AGE_COST_PER_ERA = 25;
+
+function newAgeCost(env: Env, use: PowerUse): number {
+  const s = settlementFor(env, use);
+  const era = s ? (env.world.cultures.get(dominant(s.cultures))?.era ?? 0) : 0;
+  return NEW_AGE_COST + NEW_AGE_COST_PER_ERA * era;
+}
+
+function newAge(env: Env, use: PowerUse) {
+  const s = settlementFor(env, use);
+  if (!s) return fail('No settlement here');
+  const culture = env.world.cultures.get(dominant(s.cultures));
+  if (!culture || culture.extinctTick !== null) return fail('No living people here to inspire');
+  const { culture: cultures } = env.api;
+  if (culture.era >= MAX_ERA) return fail(`The ${culture.name} already stand at the summit of the ages`);
+  const before = culture.era;
+  cultures.advanceToEra(culture.id, before + 1); // chronicles the leap
+  if (culture.era === before) return fail('The vision fades: nothing changes');
+  favorOfSettlements(env, [s], 8);
+  effect(env, 'levelup', s.x, s.y, 5);
+  effect(env, 'blessing', s.x, s.y, 5);
+  return ok(`The ${culture.name} enter the ${cultures.eraName(culture.era)}`);
+}
+
 export const blessPowers: Impl[] = [
   { def: def('bless_settlement', 'Bless Settlement', 'bless', '✨', 'Faster growth, richer harvests, less unrest and better health for years.', 25, 'entity'), karma: 'miracle', run: blessSettlement },
   { def: def('bountiful_harvest', 'Bountiful Harvest', 'bless', '🌽', 'A year of abundant yields and richer soil across an area.', 60, 'point', 6, 3, 12), karma: 'miracle', run: bountifulHarvest },
   { def: def('heal', 'Heal', 'bless', '💚', 'Cure a plague in a settlement.', 15, 'entity'), karma: 'miracle', run: heal },
-  { def: def('divine_inspiration', 'Inspiration', 'bless', '💡', 'Make a ruler a genius.', 40, 'entity'), karma: 'miracle', run: inspiration },
+  { def: def('divine_inspiration', 'Gift of Genius', 'bless', '💡', 'Make a ruler a genius.', 40, 'entity'), karma: 'miracle', run: inspiration },
   { def: def('anoint', 'Anoint Ruler', 'bless', '👑', 'Mark a ruler as blessed: legitimacy, stability and prestige.', 90, 'entity'), karma: 'miracle', run: anoint },
   { def: def('golden_age', 'Golden Age', 'bless', '🌟', 'Two decades of wealth, learning and stability for a whole realm.', 250, 'entity'), karma: 'miracle', run: goldenAge },
   { def: def('sanctify', 'Sanctify', 'bless', '⛪', 'Make a settlement a holy site of its faith.', 120, 'entity'), karma: 'miracle', run: sanctify },
   { def: def('enlighten', 'Enlighten', 'bless', '📚', 'Faster learning for a generation and a new library.', 90, 'entity'), karma: 'miracle', run: enlighten },
+  { def: def('dawn_of_ages', 'Divine Inspiration', 'bless', '🌅', "Carry the people of a settlement into the next age, with all its inventions. Costs 150, plus 25 for each age already passed.", NEW_AGE_COST, 'entity'), karma: 'miracle', cost: newAgeCost, run: newAge },
 ];

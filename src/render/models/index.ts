@@ -2,6 +2,7 @@
 //   builder.ts     VoxelBuilder: integer-voxel boxes + decals -> BufferGeometry (position/normal/color/tint)
 //   shapes.ts      roofs, discs/domes/cones, fences, palisades, decal helpers, tiny people
 //   animals.ts     tiny voxel animals and props
+//   eras/*.ts      industrial-to-stellar structures, vehicles and troops (used when spec.age > 0)
 //   kit.ts, kits.ts, styles/*.ts   the eight architecture kits (hall/tower/ring/finial/temple)
 //   structures.ts, civic.ts, landmarks.ts   structure generators;  flora.ts, movers.ts   props and movers
 
@@ -14,10 +15,13 @@ import { STRUCT_GENS } from './structures';
 import { FLORA_GENS } from './flora';
 import { MOVER_GENS } from './movers';
 import { BATTLE_GENS, BATTLE_VARIANTS } from './battle';
+import { ERA_BUILDING_GENS } from './eras/buildings';
+import { ERA_TROOP_GENS } from './eras/troops';
 
 export const ARCH_STYLES: ArchStyle[] = ['timber', 'stone', 'adobe', 'marble', 'pagoda', 'yurt', 'jungle', 'nordic'];
 
 const GENS: Partial<Record<ModelKind, Gen>> = { ...STRUCT_GENS, ...FLORA_GENS, ...MOVER_GENS, ...BATTLE_GENS };
+const ERA_GENS: Partial<Record<ModelKind, Gen>> = { ...ERA_BUILDING_GENS, ...ERA_TROOP_GENS };
 
 /** Kinds whose look depends on the architecture style and level. */
 const STYLED = new Set<ModelKind>([
@@ -32,7 +36,7 @@ const LEVELLED = new Set<ModelKind>([
 
 /** Number of distinct shape variants per kind (default 1). */
 const VARIANTS: Partial<Record<ModelKind, number>> = {
-  house: 2, farm: 3, pasture: 3, monument: 6, tomb: 3, ruin: 3,
+  projectile: 6, house: 2, farm: 3, pasture: 3, monument: 6, tomb: 3, ruin: 3,
   tree_oak: 4, tree_pine: 4, tree_palm: 3, tree_jungle: 3, tree_savanna: 3, tree_dead: 3, cactus: 3, bush: 3, reeds: 3,
   rock: 4, boulder_snow: 3, resource_marker: 16,
   ...BATTLE_VARIANTS,
@@ -80,14 +84,17 @@ export function createModelLibrary(): ModelLibrary {
       // normalise irrelevant dimensions so equivalent specs share one geometry
       const st = STYLED.has(kind) ? style : 'timber';
       const lv = LEVELLED.has(kind) ? level : 0;
-      const key = `${kind}|${st}|${lv}|${variant}`;
+      const wanted = Number.isFinite(spec?.age) ? Math.max(0, Math.min(5, Math.round(spec.age as number))) : 0;
+      const eraGen = wanted > 0 || kind === 'projectile' ? ERA_GENS[kind] : undefined;
+      const age = eraGen ? wanted : 0;
+      const key = `${kind}|${st}|${lv}|${variant}|${age}`;
       let g = cache.get(key);
       if (!g) {
         try {
-          const gen = GENS[kind];
+          const gen = eraGen ?? GENS[kind];
           if (!gen) throw new Error(`no generator for ${String(kind)}`);
           const b = new VoxelBuilder(16, strHash(key) & 0xffff);
-          gen(b, { style: st, level: lv, variant });
+          gen(b, { style: st, level: lv, variant, age });
           g = fitFootprint(b.build());
         } catch (e) {
           console.error('model build failed', key, e);

@@ -3,8 +3,8 @@
 
 import * as THREE from 'three';
 import type { Ctx, MapMode, RendererApi, CameraState } from '../core/api';
-import { CHUNK, HEIGHT_STEP, MAX_HEIGHT } from '../core/constants';
-import { forEachInRadius, markAllDirty, markDirtyIndex } from '../core/grid';
+import { CHUNK, HEIGHT_STEP, MAX_HEIGHT, techAgeOfEra } from '../core/constants';
+import { forEachInRadius, markAllDirty, markDirtyIndex, markDirtyRect } from '../core/grid';
 import type { EntityRef, Settlement, TilePos } from '../core/types';
 import { dominant, realmTree, topLiege } from '../core/util';
 import { CameraRig, DEFAULT_ZOOM, REF_Y, ZOOM_LEVELS, CAM_FAR, CAM_NEAR } from './camera';
@@ -109,6 +109,7 @@ export function createRenderer(ctx: Ctx): RendererApi {
         pop: s.pop,
         unrest: s.unrest,
         style: culture?.archStyle ?? 'timber',
+        age: techAgeOfEra(culture?.era ?? 0),
         capital: !!realm && realm.capitalId === s.id,
       };
     }
@@ -149,6 +150,28 @@ export function createRenderer(ctx: Ctx): RendererApi {
     rec.fires = g.fires;
   }
 
+  // Active battlefields: their scenery is cleared while the fighting lasts. Polled every frame (rather than
+  // driven by events) so aborted battles and freshly loaded saves are handled too.
+  let fields: { id: number; x: number; y: number; r: number }[] = [];
+  const onBattlefield = (x: number, y: number): boolean => fields.some((f) => (f.x - x) ** 2 + (f.y - y) ** 2 <= f.r * f.r);
+  function syncBattlefields(): void {
+    let count = 0;
+    let changed = false;
+    for (const b of world.battles.values()) {
+      if (b.endTick !== null) continue;
+      count++;
+      if (!fields.some((f) => f.id === b.id)) changed = true;
+    }
+    if (!changed && count === fields.length) return;
+    const next: typeof fields = [];
+    for (const b of world.battles.values()) if (b.endTick === null) next.push({ id: b.id, x: b.x, y: b.y, r: b.radius });
+    for (const f of [...fields, ...next]) {
+      if (fields.some((o) => o.id === f.id) && next.some((o) => o.id === f.id)) continue;
+      markDirtyRect(world, Math.max(0, Math.floor(f.x - f.r)), Math.max(0, Math.floor(f.y - f.r)), Math.min(W - 1, Math.ceil(f.x + f.r)), Math.min(world.height_ - 1, Math.ceil(f.y + f.r)));
+    }
+    fields = next;
+  }
+
   function processDirty(): void {
     const dirty = world.dirtyChunks;
     if (dirty.size === 0) return;
@@ -176,7 +199,7 @@ export function createRenderer(ctx: Ctx): RendererApi {
       }
       if (best < 0) break;
       dirty.delete(best);
-      const g = buildChunk({ world, lib, mode, info: infoOf }, best % chunksX, (best / chunksX) | 0);
+      const g = buildChunk({ world, lib, mode, info: infoOf, cleared: onBattlefield }, best % chunksX, (best / chunksX) | 0);
       applyChunk(best, g);
       builtChunks++;
       done++;
@@ -210,6 +233,10 @@ export function createRenderer(ctx: Ctx): RendererApi {
       dirtyRealm(e.fromRealmId);
     }));
     unsubs.push(ev.on('settlementCultureChanged', (e) => dirtySettlement(world.settlements.get(e.settlementId))));
+    unsubs.push(ev.on('cultureEraAdvanced', (e) => {
+      if (techAgeOfEra(e.era) === 0) return; // pre-industrial eras look alike
+      for (const s of world.settlements.values()) if (dominant(s.cultures) === e.cultureId) dirtySettlement(s);
+    }));
     unsubs.push(ev.on('settlementReligionChanged', (e) => dirtySettlement(world.settlements.get(e.settlementId))));
     unsubs.push(ev.on('vassalageChanged', (e) => {
       dirtyRealm(e.realmId);
@@ -422,6 +449,7 @@ export function createRenderer(ctx: Ctx): RendererApi {
           for (let ci = popCycle; ci < chunksX * chunksY; ci += 6) world.dirtyChunks.add(ci);
         }
       }
+      syncBattlefields();
       processDirty();
       battlefield.update(dt, time, rig);
       if (labels) labels.battles = battlefield.labels;

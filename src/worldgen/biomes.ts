@@ -3,6 +3,9 @@
 
 import { Biome, MOUNTAIN_LEVEL, SEA_LEVEL, SNOW_LEVEL } from '../core/constants';
 
+/** Sea tiles at most this many levels below the surface are shallow coast. */
+export const COAST_DEPTH = 5;
+
 /** Classify a LAND tile (height >= SEA_LEVEL, not a lake). seaAdj = any 8-neighbour is sea. */
 export function classifyLand(h: number, temp: number, moist: number, seaAdj: boolean): number {
   const t = temp / 255;
@@ -10,14 +13,14 @@ export function classifyLand(h: number, temp: number, moist: number, seaAdj: boo
   if (h >= SNOW_LEVEL) return Biome.Ice;
   if (h >= MOUNTAIN_LEVEL) return t < 0.12 ? Biome.Ice : Biome.Mountain;
   if (t < 0.08) return Biome.Ice;
-  if (seaAdj && h <= SEA_LEVEL + 1 && t > 0.2) return Biome.Beach;
+  if (seaAdj && h <= SEA_LEVEL + 2 && t > 0.2) return Biome.Beach;
   if (t < 0.22) return Biome.Tundra;
   if (t < 0.38) {
     if (m < 0.2) return Biome.Tundra;
     if (m < 0.34) return Biome.Steppe;
     return Biome.Taiga;
   }
-  if (m >= 0.86 && h <= SEA_LEVEL + 3) return Biome.Swamp;
+  if (m >= 0.86 && h <= SEA_LEVEL + 5) return Biome.Swamp;
   const hot = t >= 0.7;
   const dth = 0.12 + 0.13 * Math.min(1, Math.max(0, (t - 0.4) / 0.3)); // desert threshold rises with heat
   if (m < dth) return Biome.Desert;
@@ -69,7 +72,7 @@ export function floraCap(biome: number, moist: number, h: number): number {
     case Biome.Tundra:
       return moist >= 90 ? 1 : 0;
     case Biome.Mountain:
-      return h <= MOUNTAIN_LEVEL + 2 && moist >= 90 ? 1 : 0;
+      return h <= MOUNTAIN_LEVEL + 4 && moist >= 90 ? 1 : 0;
     default:
       return 0;
   }

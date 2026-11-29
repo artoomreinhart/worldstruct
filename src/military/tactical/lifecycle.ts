@@ -18,11 +18,13 @@ import {
 } from '../mil';
 import { goToFriendly, releaseSiege } from '../move';
 import { shiftBattleScore, recomputeScore } from '../score';
+import { agePower, realmAge, wallsAgainst } from '../tech';
 import { regimentsFromArmy, regimentsFromGarrison } from './compose';
-import { chooseCentre, deployAssault, deployField, enterField, radiusFor } from './deploy';
+import { chooseCentre, deployAssault, deployField, enterField, FIELD_SCALE, radiusFor } from './deploy';
 import { heightAt, isLandAt } from './field';
 import { assess, stepBattle, type StepResult } from './sim';
 import { T } from './stats';
+import { statsOf } from './units';
 import { bext, rext, tacStore, type BattleExt, type Plan } from './types';
 
 const JOIN_DIST = 3.0;
@@ -125,6 +127,8 @@ function choosePlans(m: Mil, b: Battle, be: BattleExt): void {
   be.pace = pace;
   be.luck = [pace * (1 + (rng.next() + rng.next() - 1) * 0.2), pace * (1 + (rng.next() + rng.next() - 1) * 0.2)];
   const sh = [kindShare(b, 0), kindShare(b, 1)];
+  const ageOf = (s: 0 | 1) => b.regiments.reduce((a, r) => (r.side === s ? Math.max(a, r.age ?? 0) : a), 0);
+  const ages = [ageOf(0), ageOf(1)];
   const missile = (s: 0 | 1) => (sh[s].archers ?? 0) + (sh[s].skirmishers ?? 0) * 0.6 + (sh[s].horse_archers ?? 0);
   const avgH = (s: 0 | 1) => {
     let sum = 0;
@@ -144,6 +148,16 @@ function choosePlans(m: Mil, b: Battle, be: BattleExt): void {
     const high = avgH(s) - avgH((1 - s) as 0 | 1) >= 2;
     let plan: Plan = 'advance';
     const skill = clamp(0.35 + (p.martial - 8) * 0.04, 0.1, 0.9);
+    if (ages[0] > 0 || ages[1] > 0) {
+      // under firearms nobody waits to be shot to pieces: the outgunned close, equals jockey for ground
+      const outgunned = ages[s] < ages[1 - s];
+      if (cav >= 0.1 && rng.next() < clamp(0.25 + skill * 0.4 + p.bold * 0.15, 0.1, 0.8)) plan = 'envelop';
+      else if (b.kind === 'assault' && s === 1) plan = 'hold';
+      else if (!outgunned && ((high && p.bold < 0.5) || (s === 1 && rng.next() < 0.45 - p.bold * 0.3))) plan = 'hold';
+      be.plan[s] = plan;
+      be.holdUntil[s] = b.kind === 'assault' && s === 1 ? 99999 : T.DEPLOY_STEPS + rng.int(8, 18);
+      continue;
+    }
     if (ha >= 0.4) plan = 'kite';
     else if (cav >= 0.14 && rng.next() < clamp(0.45 + skill * 0.5 + p.bold * 0.15, 0.2, 0.95)) plan = 'envelop';
     else if (b.kind === 'assault' && s === 1) plan = 'hold';
@@ -206,7 +220,7 @@ export function startFieldBattle(m: Mil, a0: Army, b0: Army, war: War): Battle |
   }
   if (parts[0].length === 0 || parts[1].length === 0) return null;
   const total = parts[0].concat(parts[1]).reduce((n, a) => n + a.soldiers, 0);
-  const radius = radiusFor(total);
+  const radius = radiusFor(total, parts[0].concat(parts[1]).reduce((n, a) => Math.max(n, realmAge(world, a.realmId)), 0));
   const cx = parts[0].concat(parts[1]).reduce((n, a) => n + a.px, 0) / (parts[0].length + parts[1].length);
   const cy = parts[0].concat(parts[1]).reduce((n, a) => n + a.py, 0) / (parts[0].length + parts[1].length);
   let centre = chooseCentre(world, (mx + cx) / 2, (my + cy) / 2, radius);
@@ -279,7 +293,9 @@ export function startAssault(m: Mil, group: Army[], s: Settlement, war: War, sid
   void side;
   const defRealm = s.occupiedBy ?? s.realmId;
   const total = armies.reduce((n, a) => n + a.soldiers, 0);
-  const radius = clamp(5 + Math.sqrt(total) / 22, 5, 7);
+  const attAge = armies.reduce((n, a) => Math.max(n, realmAge(world, a.realmId)), 0);
+  const defAge = realmAge(world, defRealm);
+  const radius = clamp(5 + Math.sqrt(total) / 22, 5, 7) * (FIELD_SCALE[Math.max(attAge, defAge)] ?? 1);
   const lead = armies.reduce((x, y) => (y.soldiers > x.soldiers ? y : x));
   const ccx = armies.reduce((n, a) => n + a.px, 0) / armies.length;
   const ccy = armies.reduce((n, a) => n + a.py, 0) / armies.length;
@@ -288,7 +304,7 @@ export function startAssault(m: Mil, group: Army[], s: Settlement, war: War, sid
   be.axis = approach + Math.PI;
   be.sx = s.x;
   be.sy = s.y;
-  be.fort = s.fortLevel;
+  be.fort = wallsAgainst(s.fortLevel, attAge, defAge);
   be.wallSide = 1;
   const id = ctx.newId();
   const b: Battle = {
@@ -560,6 +576,11 @@ function decide(m: Mil, b: Battle, be: BattleExt): void {
   const collapsed = (s: 0 | 1): boolean => {
     if (asm.steadyRegs[s] === 0) return true;
     if (asm.steady[s] < 0.15 * startM[s]) return true;
+    if (b.regiments.some((r) => (r.age ?? 0) > 0)) {
+      // under modern fire a battered army breaks off as a whole, and aircraft alone cannot hold a field
+      if (asm.steady[s] < 0.39 * startM[s] && asm.steady[s] < 0.75 * asm.steady[1 - s]) return true;
+      if (!b.regiments.some((r) => r.side === s && r.men > 0 && r.state !== 'gone' && r.state !== 'routing' && statsOf(r).mobility !== 'air')) return true;
+    }
     const share = asm.routing[s] / Math.max(1, asm.men[s]);
     return share > 0.6 && asm.steady[s] < 0.5 * asm.steady[1 - s];
   };
@@ -582,7 +603,7 @@ function decide(m: Mil, b: Battle, be: BattleExt): void {
       // the weaker side withdraws in good order
       const strength = (s: 0 | 1) => {
         let v = 0;
-        for (const r of b.regiments) if (r.side === s && r.state !== 'gone') v += r.men * (0.5 + r.morale / 200) * rext(be, r).q;
+        for (const r of b.regiments) if (r.side === s && r.state !== 'gone') v += r.men * (0.5 + r.morale / 200) * rext(be, r).q * agePower(r.age ?? 0);
         return v;
       };
       let w: 0 | 1 = strength(0) >= strength(1) ? 0 : 1;

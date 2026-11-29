@@ -1,5 +1,6 @@
 // Modal menus: main, new world, save, load, help, welcome. Opening any of them pauses the game.
 
+import { ERA_NAMES } from '../../core/constants';
 import { WORLD_SIZES, type NewGameOpts } from '../../core/game';
 import type { SaveMeta } from '../../core/save';
 import { formatDate } from '../../core/util';
@@ -150,6 +151,7 @@ export function createMenus(hud: Hud): MenusApi & { welcomeIfFirstRun(): void } 
       land: 0.4,
       tribes: WORLD_SIZES.medium.tribes as number,
       tribesTouched: false,
+      startEra: 0,
       sandbox: false,
     };
 
@@ -225,6 +227,10 @@ export function createMenus(hud: Hud): MenusApi & { welcomeIfFirstRun(): void } 
     };
     const climate = (v: number, lo: string, mid: string, hi: string): string => (v < -0.25 ? lo : v > 0.25 ? hi : mid);
 
+    const eraIn = h('select', { class: 'ws-input' }, ...ERA_NAMES.map((name, i) => h('option', { text: name, attrs: { value: String(i) } })));
+    eraIn.addEventListener('change', () => (st.startEra = Number(eraIn.value)));
+    shell.tooltip(eraIn, 'Which age every starting people begins in');
+
     const sandboxIn = h('input', { attrs: { type: 'checkbox' } });
     sandboxIn.addEventListener('change', () => (st.sandbox = sandboxIn.checked));
 
@@ -240,6 +246,7 @@ export function createMenus(hud: Hud): MenusApi & { welcomeIfFirstRun(): void } 
         tribes: st.tribes,
         name: st.name.trim() || 'Terra Nova',
         sandbox: st.sandbox,
+        startEra: st.startEra,
         worldgen: { layout: st.layout, temperature: st.temperature, moisture: st.moisture, landFraction: st.land },
       };
       create.textContent = 'Creating world…';
@@ -259,6 +266,7 @@ export function createMenus(hud: Hud): MenusApi & { welcomeIfFirstRun(): void } 
         row('Seed', seedIn, dice),
         row('Size', sizeSeg),
         row('Layout', layoutSeg),
+        row('Starting age', eraIn),
         row('Temperature', slider(-1, 1, 0.05, () => st.temperature, (v) => (st.temperature = v), (v) => climate(v, 'Cold', 'Temperate', 'Hot'))),
         row('Moisture', slider(-1, 1, 0.05, () => st.moisture, (v) => (st.moisture = v), (v) => climate(v, 'Dry', 'Balanced', 'Wet'))),
         row('Land', slider(0.2, 0.7, 0.01, () => st.land, (v) => (st.land = v), (v) => `${Math.round(v * 100)}%`)),

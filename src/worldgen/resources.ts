@@ -40,23 +40,23 @@ export function placeResources(world: World, rng: Rng, nearLand: Uint8Array): vo
       case R.Fish:
         return (b === Biome.Coast && nearLand[i] === 1) || b === Biome.Lake;
       case R.Game:
-        return b === Biome.Forest || b === Biome.Taiga || ((b === Biome.Savanna || b === Biome.Steppe) && flora[i] <= 1) || (b === Biome.Rainforest && h <= SEA_LEVEL + 6);
+        return b === Biome.Forest || b === Biome.Taiga || ((b === Biome.Savanna || b === Biome.Steppe) && flora[i] <= 1) || (b === Biome.Rainforest && h <= SEA_LEVEL + 9);
       case R.Grain:
-        return (b === Biome.Grassland || b === Biome.Steppe || b === Biome.Savanna) && fertility[i] >= 125 && h <= SEA_LEVEL + 7;
+        return (b === Biome.Grassland || b === Biome.Steppe || b === Biome.Savanna) && fertility[i] >= 125 && h <= SEA_LEVEL + 11;
       case R.Horses:
-        return (b === Biome.Steppe || b === Biome.Grassland || b === Biome.Savanna) && h >= SEA_LEVEL + 1 && h <= SEA_LEVEL + 9 && flora[i] === 0;
+        return (b === Biome.Steppe || b === Biome.Grassland || b === Biome.Savanna) && h >= SEA_LEVEL + 2 && h <= SEA_LEVEL + 14 && flora[i] === 0;
       case R.Stone:
-        return isLandB(b) && b !== Biome.Ice && b !== Biome.Swamp && b !== Biome.Beach && h >= SEA_LEVEL + 5;
+        return isLandB(b) && b !== Biome.Ice && b !== Biome.Swamp && b !== Biome.Beach && h >= SEA_LEVEL + 8;
       case R.Iron:
-        return isLandB(b) && b !== Biome.Ice && h >= SEA_LEVEL + 8 && b !== Biome.Swamp;
+        return isLandB(b) && b !== Biome.Ice && h >= SEA_LEVEL + 12 && b !== Biome.Swamp;
       case R.Copper:
-        return isLandB(b) && b !== Biome.Ice && h >= SEA_LEVEL + 6 && b !== Biome.Swamp;
+        return isLandB(b) && b !== Biome.Ice && h >= SEA_LEVEL + 9 && b !== Biome.Swamp;
       case R.Gold:
-        return isLandB(b) && b !== Biome.Ice && ((h >= SEA_LEVEL + 9) || (river[i] > 0 && h >= SEA_LEVEL + 3));
+        return isLandB(b) && b !== Biome.Ice && ((h >= SEA_LEVEL + 14) || (river[i] > 0 && h >= SEA_LEVEL + 5));
       case R.Gems:
-        return (b === Biome.Mountain || (b === Biome.Desert && h >= SEA_LEVEL + 4)) && h >= MOUNTAIN_LEVEL - 4;
+        return (b === Biome.Mountain || (b === Biome.Desert && h >= SEA_LEVEL + 6)) && h >= MOUNTAIN_LEVEL - 6;
       case R.Marble:
-        return (b === Biome.Mountain || b === Biome.Grassland || b === Biome.Steppe || b === Biome.Forest) && h >= SEA_LEVEL + 4 && t > 0.35 && t < 0.85;
+        return (b === Biome.Mountain || b === Biome.Grassland || b === Biome.Steppe || b === Biome.Forest) && h >= SEA_LEVEL + 6 && t > 0.35 && t < 0.85;
       case R.Salt:
         return b === Biome.Desert || (b === Biome.Beach && t > 0.4);
       case R.Spices:
@@ -66,7 +66,7 @@ export function placeResources(world: World, rng: Rng, nearLand: Uint8Array): vo
       case R.Furs:
         return b === Biome.Taiga || b === Biome.Tundra;
       case R.Wine:
-        return t >= 0.45 && t <= 0.78 && m >= 0.28 && m <= 0.62 && (b === Biome.Grassland || b === Biome.Forest || b === Biome.Steppe) && h >= SEA_LEVEL + 2 && h <= SEA_LEVEL + 9;
+        return t >= 0.45 && t <= 0.78 && m >= 0.28 && m <= 0.62 && (b === Biome.Grassland || b === Biome.Forest || b === Biome.Steppe) && h >= SEA_LEVEL + 3 && h <= SEA_LEVEL + 14;
     }
     return false;
   };

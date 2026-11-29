@@ -79,7 +79,7 @@ export const TENETS: TenetDef[] = [
     ['communal_feasts', 'ecstatic_rites']),
   T('ritual_sacrifice', 'Ritual Sacrifice', '🔥', 'The gods are fed with blood, and in return they feed the land.',
     { fervor: 0.12, armyMorale: 0.05, unrest: 0.15, conversionResist: 0.05, health: -0.03 }, 'zeal',
-    (g) => (is(g, 'philosophy', 'pantheism', 'monotheism') ? 0.05 : (0.4 + 1.2 * pos(g.v.militarism) + dom(g, 'war', 'death')) * (g.era >= 3 ? 0.4 : 1)),
+    (g) => (is(g, 'philosophy', 'pantheism', 'monotheism') ? 0.05 : (0.4 + 1.2 * pos(g.v.militarism) + dom(g, 'war', 'death')) * (g.era >= 6 ? 0.08 : g.era >= 3 ? 0.4 : 1)),
     ['pacifism']),
   T('proselytizers', 'Proselytizers', '📯', 'The truth must be carried to every hearth.',
     { conversionPower: 0.2, piety: 0.03 }, 'open',

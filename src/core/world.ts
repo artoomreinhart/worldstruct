@@ -1,7 +1,7 @@
 import { Rng } from './rng';
 import type { World } from './types';
 
-export const SAVE_VERSION = 1;
+export const SAVE_VERSION = 2;
 
 /** Allocate an empty world: all-ocean tile layers, no entities. worldgen.generate fills the terrain. */
 export function createEmptyWorld(seed: number, width: number, height: number, name = 'New World'): World {

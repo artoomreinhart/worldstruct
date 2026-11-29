@@ -3,66 +3,42 @@
 import type { Rng } from '../../core/rng';
 import type { Battle, Regiment, World } from '../../core/types';
 import { clamp } from '../../core/util';
+import { ageEdge, agePower } from '../tech';
 import { overlapNorm } from './deploy';
-import { distToCentre, frontageFor, moveFactor, nearestStandable, standable, turnToward } from './field';
+import { distToCentre, frontageFor, nearestStandable, standable, turnToward } from './field';
+import { aiArmourStrike, aiGuns, aiHarass, aiLine, aiLoose, aiRearm } from './modern';
 import {
   arrowsIn,
   bearingClass,
   contactOf,
   effectiveRange,
+  fireCover,
   meleeKills,
   meleeMoraleHit,
   missileKills,
   pursuitKills,
-  type Contact,
 } from './resolve';
-import { KIND, T } from './stats';
+import { T } from './stats';
+import {
+  byId,
+  cohesion,
+  dist,
+  faceToward,
+  inMelee,
+  isFlier,
+  isMissile,
+  isRouting,
+  live,
+  moveTo,
+  nearestEnemy,
+  pickShot,
+  type Ctx,
+  type StepResult,
+} from './steer';
 import { rext, type BattleExt, type RegExt } from './types';
+import { statsOf } from './units';
 
-export interface GeneralFell {
-  side: 0 | 1;
-  reg: Regiment;
-  annihilated: boolean;
-}
-
-export interface StepResult {
-  generalFell: GeneralFell[];
-}
-
-interface Con {
-  o: Regiment;
-  c: Contact;
-  /** Fraction of my front the other covers. */
-  ov: number;
-}
-
-interface Ctx {
-  w: World;
-  b: Battle;
-  be: BattleExt;
-  rng: Rng;
-  live: Regiment[];
-  bySide: [Regiment[], Regiment[]];
-  fwd: [[number, number], [number, number]];
-  lineProj: [number, number];
-  frontPos: [[number, number], [number, number]];
-  commit: [boolean, boolean];
-  dmg: Map<Regiment, number>;
-  credit: Map<Regiment, Map<Regiment, number>>;
-  flank: Map<Regiment, 0 | 1 | 2>;
-  flankBy: Map<Regiment, Regiment>;
-  shock: Map<Regiment, number>;
-  missHit: Set<Regiment>;
-  cons: Map<Regiment, Con[]>;
-  engagedSide: [number, number];
-  newRouters: Regiment[];
-  res: StepResult;
-}
-
-const live = (r: Regiment): boolean => r.state !== 'gone' && r.men > 0;
-const isRouting = (r: Regiment): boolean => r.state === 'routing';
-const isMissile = (r: Regiment): boolean => KIND[r.kind].range > 0;
-const dist = (a: { x: number; y: number }, b: { x: number; y: number }): number => Math.hypot(a.x - b.x, a.y - b.y);
+export type { GeneralFell, StepResult } from './steer';
 
 function stochRound(rng: Rng, x: number): number {
   const f = Math.floor(x);
@@ -73,92 +49,6 @@ function markGone(r: Regiment): void {
   r.state = 'gone';
   r.targetId = null;
   if (r.men < 0) r.men = 0;
-}
-
-// ---------------------------------------------------------------------------
-// movement
-// ---------------------------------------------------------------------------
-
-/** Try to step toward (tx, ty); slides around obstacles. Returns the distance moved. */
-function moveTo(S: Ctx, r: Regiment, tx: number, ty: number, spMul: number, stop = 0, faceRate = 0.4): number {
-  const e = rext(S.be, r);
-  const k = KIND[r.kind];
-  const dx = tx - r.x;
-  const dy = ty - r.y;
-  const d = Math.hypot(dx, dy);
-  if (d <= stop + 1e-3) {
-    return 0;
-  }
-  const router = isRouting(r);
-  const speed = k.speed * spMul * Math.pow(S.be.pace ?? 1, 0.6) * moveFactor(S.w, r.x, r.y, k.mounted) * (1 - 0.25 * (r.fatigue / 100));
-  const len = Math.min(speed, d - stop);
-  const base = Math.atan2(dy, dx);
-  const ox = r.x;
-  const oy = r.y;
-  // only enemies close enough to matter can block the step
-  const enemies: Regiment[] = [];
-  if (!router) for (const o of S.bySide[1 - r.side]) if (live(o) && Math.abs(o.x - ox) < 3.8 && Math.abs(o.y - oy) < 3.8) enemies.push(o);
-  for (const off of [0, 0.7, -0.7, 1.4, -1.4]) {
-    const ang = base + off;
-    const nx = ox + Math.cos(ang) * len;
-    const ny = oy + Math.sin(ang) * len;
-    if (!standable(S.w, S.b, nx, ny, 0.98)) continue;
-    let blocked = false;
-    if (!router) {
-      r.x = nx;
-      r.y = ny;
-      for (const o of enemies) {
-        if (overlapNorm(r, o) < 0.78) {
-          blocked = true;
-          break;
-        }
-      }
-      r.x = ox;
-      r.y = oy;
-    }
-    if (blocked) continue;
-    r.x = nx;
-    r.y = ny;
-    r.facing = turnToward(r.facing, router ? ang : base, faceRate);
-    e.stuck = 0;
-    return len;
-  }
-  e.stuck++;
-  r.facing = turnToward(r.facing, base, faceRate);
-  return 0;
-}
-
-function faceToward(r: Regiment, x: number, y: number, rate = 0.4): void {
-  r.facing = turnToward(r.facing, Math.atan2(y - r.y, x - r.x), rate);
-}
-
-// ---------------------------------------------------------------------------
-// target helpers
-// ---------------------------------------------------------------------------
-
-function byId(S: Ctx, id: number | null): Regiment | null {
-  if (id === null) return null;
-  for (const r of S.live) if (r.id === id) return r;
-  return null;
-}
-
-function nearestEnemy(S: Ctx, r: Regiment, pred?: (o: Regiment) => boolean): { o: Regiment; d: number } | null {
-  let best: Regiment | null = null;
-  let bd = Infinity;
-  for (const o of S.bySide[1 - r.side]) {
-    if (!live(o) || (pred && !pred(o))) continue;
-    const d = dist(r, o);
-    if (d < bd) {
-      bd = d;
-      best = o;
-    }
-  }
-  return best ? { o: best, d: bd } : null;
-}
-
-function inMelee(S: Ctx, r: Regiment): boolean {
-  const c = S.cons.get(r);
-  return !!c && c.some((x) => !isRouting(x.o));
 }
 
 /** Pick a front-line target: nearest, favouring shooters, routers within reach, and enemies fighting friends. */
@@ -193,16 +83,6 @@ function frontPoint(S: Ctx, side: 0 | 1): [number, number] {
   return S.frontPos[side];
 }
 
-function cohesion(S: Ctx, r: Regiment, nearD: number): number {
-  if (nearD < 2.4) return 1;
-  const f = S.fwd[r.side];
-  const proj = (r.x - S.b.x) * f[0] + (r.y - S.b.y) * f[1];
-  const lead = proj - S.lineProj[r.side];
-  if (lead > 0.35) return clamp(1 - (lead - 0.35) * 0.9, 0.2, 1);
-  if (lead < -0.35) return 1.12;
-  return 1;
-}
-
 function aiFront(S: Ctx, r: Regiment, e: RegExt): void {
   const { be } = S;
   const plan = be.plan[r.side];
@@ -221,7 +101,7 @@ function aiFront(S: Ctx, r: Regiment, e: RegExt): void {
   }
   // spears brace against charging cavalry
   if (r.kind === 'spearmen') {
-    const cav = nearestEnemy(S, r, (o) => KIND[o.kind].mounted && !isRouting(o) && o.kind !== 'horse_archers');
+    const cav = nearestEnemy(S, r, (o) => statsOf(o).mounted && !isRouting(o) && o.kind !== 'horse_archers');
     if (cav && cav.d < 2.0 && d > 0.9) {
       faceToward(r, cav.o.x, cav.o.y, 0.5);
       r.state = 'holding';
@@ -245,7 +125,8 @@ function aiFront(S: Ctx, r: Regiment, e: RegExt): void {
 function aiReserve(S: Ctx, r: Regiment, e: RegExt): void {
   if (S.commit[r.side]) {
     e.role = 'front';
-    aiFront(S, r, e);
+    if (r.age) aiLine(S, r, e);
+    else aiFront(S, r, e);
     return;
   }
   const f = S.fwd[r.side];
@@ -259,31 +140,6 @@ function aiReserve(S: Ctx, r: Regiment, e: RegExt): void {
   if (n) faceToward(r, n.o.x, n.o.y, 0.2);
   r.state = 'holding';
   r.targetId = null;
-}
-
-/** Choose who to shoot at (and mark the target); null if nothing in range. */
-function pickShot(S: Ctx, r: Regiment, e: RegExt): Regiment | null {
-  const range = effectiveRange(r, e, S.be);
-  const cur = byId(S, r.targetId);
-  let best: Regiment | null = null;
-  let bs = 0;
-  for (const o of S.bySide[1 - r.side]) {
-    if (!live(o)) continue;
-    const d = dist(r, o);
-    if (d > range || d < 0.25) continue;
-    let v = Math.sqrt(o.men) / (1 + d * 0.15);
-    if (o.kind === 'cavalry' || o.kind === 'horse_archers') v *= 1.25;
-    if (isMissile(o)) v *= 1.15;
-    if (isRouting(o)) v *= 0.5;
-    const cs = S.cons.get(o);
-    if (cs && cs.some((x) => x.o.side === r.side && !isRouting(x.o))) v *= 0.55;
-    if (o === cur) v *= 1.25;
-    if (v > bs) {
-      bs = v;
-      best = o;
-    }
-  }
-  return best;
 }
 
 function aiMissile(S: Ctx, r: Regiment, e: RegExt): void {
@@ -321,7 +177,7 @@ function aiMissile(S: Ctx, r: Regiment, e: RegExt): void {
     r.state = 'holding';
     return;
   }
-  const mv = moveTo(S, r, n.o.x, n.o.y, 0.9, KIND[r.kind].range * 0.75);
+  const mv = moveTo(S, r, n.o.x, n.o.y, 0.9, statsOf(r).range * 0.75);
   r.state = mv > 0 ? 'advancing' : 'holding';
 }
 
@@ -330,7 +186,7 @@ function aiScreen(S: Ctx, r: Regiment, e: RegExt): void {
     e.role = 'reserve';
     return aiReserve(S, r, e);
   }
-  const k = KIND[r.kind];
+  const k = statsOf(r);
   const range = k.range;
   const n = nearestEnemy(S, r);
   if (!n) {
@@ -358,7 +214,7 @@ function aiScreen(S: Ctx, r: Regiment, e: RegExt): void {
   r.state = mv > 0 ? 'advancing' : 'holding';
 }
 
-function aiKite(S: Ctx, r: Regiment, e: RegExt, k = KIND[r.kind]): void {
+function aiKite(S: Ctx, r: Regiment, e: RegExt, k = statsOf(r)): void {
   if (e.ammo <= 0) {
     e.role = 'wing';
     e.phase = 'strike';
@@ -370,7 +226,7 @@ function aiKite(S: Ctx, r: Regiment, e: RegExt, k = KIND[r.kind]): void {
     return;
   }
   const D = k.range * 0.78;
-  const threat = nearestEnemy(S, r, (o) => (KIND[o.kind].mounted || o.kind === 'skirmishers') && !isRouting(o) && o.kind !== 'horse_archers');
+  const threat = nearestEnemy(S, r, (o) => (statsOf(o).mounted || o.kind === 'skirmishers') && !isRouting(o) && o.kind !== 'horse_archers');
   const away = Math.atan2(r.y - n.o.y, r.x - n.o.x);
   const fleeing = (threat && threat.d < 1.9) || n.d < D - 0.7;
   if (fleeing) {
@@ -430,7 +286,13 @@ function pickCavTarget(S: Ctx, r: Regiment): Regiment | null {
     if (isRouting(o)) v = Math.max(v, 1.8) * 1.3;
     // approach angle: where would we hit it from
     const ang = bearingClass(r, o);
-    if (o.kind === 'spearmen' || o.kind === 'guard') v *= ang === 0 ? 0.5 : ang === 1 ? 2.2 : 3.2;
+    if (r.age) {
+      const k = statsOf(r);
+      const cls = statsOf(o).cls;
+      v *= (k.vs[cls] + k.meleeVs[cls]) / 2;
+      if (o.kind === 'spearmen') v *= ang === 0 ? 0.8 : 1.5;
+      else v *= ang === 0 ? 1 : ang === 1 ? 1.5 : 1.9;
+    } else if (o.kind === 'spearmen' || o.kind === 'guard') v *= ang === 0 ? 0.5 : ang === 1 ? 2.2 : 3.2;
     else v *= ang === 0 ? 1 : ang === 1 ? 1.6 : 2.2;
     if (S.cons.get(o)?.some((x) => x.o.side === r.side && !isRouting(x.o))) v *= 1.25;
     if (o === cur) v *= 1.2;
@@ -448,7 +310,7 @@ function aiCav(S: Ctx, r: Regiment, e: RegExt): void {
   const plan = be.plan[r.side];
   const f = S.fwd[r.side];
   if (e.phase === 'wait') {
-    const mounted = nearestEnemy(S, r, (o) => KIND[o.kind].mounted && !isRouting(o));
+    const mounted = nearestEnemy(S, r, (o) => statsOf(o).mounted && !isRouting(o));
     const lineEngaged = S.engagedSide[r.side] > 0 || S.engagedSide[1 - r.side] > 0;
     if (mounted && mounted.d < 3.0) e.phase = 'strike';
     else if (plan === 'envelop' && b.step >= T.DEPLOY_STEPS + 1) e.phase = 'swing';
@@ -465,7 +327,7 @@ function aiCav(S: Ctx, r: Regiment, e: RegExt): void {
     // the waypoint tracks the enemy line's end, which moves as the lines close
     const a = enemyAnchor(S, r.side);
     const proj = (r.x - b.x) * f[0] + (r.y - b.y) * f[1];
-    const mounted = nearestEnemy(S, r, (o) => KIND[o.kind].mounted && !isRouting(o));
+    const mounted = nearestEnemy(S, r, (o) => statsOf(o).mounted && !isRouting(o));
     if (!a.ok) e.phase = 'strike';
     else {
       const nx = -f[1];
@@ -514,6 +376,7 @@ function aiCav(S: Ctx, r: Regiment, e: RegExt): void {
     r.targetId = null;
     return;
   }
+  if (r.age) return aiArmourStrike(S, r, e, tgt);
   r.targetId = tgt.id;
   const d = dist(r, tgt);
   if (isRouting(tgt)) {
@@ -539,7 +402,7 @@ function aiRout(S: Ctx, r: Regiment, e: RegExt): void {
     vy += Math.sin(a);
   }
   const l = Math.hypot(vx, vy) || 1;
-  const mv = moveTo(S, r, r.x + (vx / l) * 3, r.y + (vy / l) * 3, KIND[r.kind].mounted ? 1.3 : 1.35, 0, 0.8);
+  const mv = moveTo(S, r, r.x + (vx / l) * 3, r.y + (vy / l) * 3, statsOf(r).mounted ? 1.3 : 1.35, 0, 0.8);
   e.routSteps++;
   r.targetId = null;
   if (mv === 0 && e.stuck >= 3 && distToCentre(S.b, r.x, r.y) > S.b.radius * 0.75) {
@@ -566,7 +429,7 @@ function prepare(world: World, b: Battle, be: BattleExt, rng: Rng): Ctx {
     bySide[r.side].push(r);
     const e = rext(be, r);
     e.lastMen = r.men;
-    r.frontage = frontageFor(r.kind, r.men);
+    r.frontage = frontageFor(r.kind, r.men, r.age);
   }
   const a0 = [Math.cos(be.axis), Math.sin(be.axis)] as [number, number];
   const fwd: [[number, number], [number, number]] = [a0, [-a0[0], -a0[1]]];
@@ -608,6 +471,8 @@ function prepare(world: World, b: Battle, be: BattleExt, rng: Rng): Ctx {
     lineProj,
     frontPos,
     commit: [false, false],
+    press: [false, false],
+    ranged: lv.some((r) => (r.age ?? 0) > 0),
     dmg: new Map(),
     credit: new Map(),
     flank: new Map(),
@@ -626,9 +491,9 @@ function computeContacts(S: Ctx): void {
   S.engagedSide = [0, 0];
   const [A, B] = S.bySide;
   for (const a of A) {
-    if (!live(a)) continue;
+    if (!live(a) || (S.ranged && isFlier(a))) continue;
     for (const o of B) {
-      if (!live(o)) continue;
+      if (!live(o) || (S.ranged && isFlier(o))) continue;
       // cheap reject
       if (Math.abs(a.x - o.x) > 2.9 || Math.abs(a.y - o.y) > 2.9) continue;
       const c = contactOf(a, o);
@@ -682,9 +547,10 @@ function resolveMelee(S: Ctx): void {
       }
       // cavalry impact
       if (a.state === 'charging' && ea.chargeLeft === 0 && a.targetId === t.id) {
-        const kt = KIND[t.kind];
+        const kt = statsOf(t);
         ea.chargeLeft = 3;
-        let hit = 4 + KIND[a.kind].charge * 3.2;
+        // being overrun by machines from a later age is its own kind of terror
+        let hit = (4 + statsOf(a).charge * 3.2) * ageEdge(a.age ?? 0, t.age ?? 0);
         if (cls === 0 && kt.antiCav > 0) {
           hit *= 0.2;
           S.shock.set(a, (S.shock.get(a) ?? 0) - 7 * kt.antiCav);
@@ -697,24 +563,57 @@ function resolveMelee(S: Ctx): void {
   }
 }
 
+/** Morale shock of an artillery salvo on what it lands on, and on the regiments around it. */
+function shellShock(S: Ctx, shooter: Regiment, t: Regiment, kills: number, acc: number, es: RegExt): void {
+  const k = statsOf(shooter);
+  const strength = 0.4 + 0.6 * (shooter.men / Math.max(1, shooter.startMen));
+  const jolt = (o: Regiment, cover: number): number => {
+    const cls = statsOf(o).cls;
+    const hard = cls === 'armour' ? 0.35 : cls === 'air' ? 0.1 : cls === 'cav' ? 1.15 : 1;
+    return k.shock * ageEdge(shooter.age ?? 0, o.age ?? 0) * hard * cover * strength * acc;
+  };
+  const cover = (o: Regiment): number => fireCover({ w: S.w, be: S.be, shooter, target: o, es, et: rext(S.be, o), dist: 0 });
+  S.shock.set(t, (S.shock.get(t) ?? 0) - jolt(t, cover(t)));
+  for (const o of S.bySide[t.side]) {
+    if (o === t || !live(o) || isFlier(o) !== isFlier(t)) continue;
+    const d = dist(t, o);
+    if (d >= k.splash) continue;
+    const near = 1 - 0.6 * (d / k.splash);
+    const c = cover(o);
+    // packed formations of an older age take more of the blast
+    addDamage(S, o, shooter, kills * 0.22 * near * c * ((o.age ?? 0) === 0 ? 1.3 : 1));
+    S.shock.set(o, (S.shock.get(o) ?? 0) - jolt(o, c) * 0.4 * near);
+    S.missHit.add(o);
+  }
+}
+
 function resolveMissiles(S: Ctx): void {
   const { b, be } = S;
   for (const r of S.live) {
-    if (r.state !== 'shooting' || !isMissile(r)) continue;
+    if (!isMissile(r)) continue;
+    const k = statsOf(r);
+    const modern = (r.age ?? 0) > 0;
+    // muskets onward, anyone not running or hand to hand fires as targets bear; archers must stand to loose
+    if (modern ? !live(r) || isRouting(r) : r.state !== 'shooting') continue;
     const e = rext(be, r);
     if (e.ammo <= 0) continue;
     if (inMelee(S, r)) continue;
-    const t = byId(S, r.targetId);
+    if ((b.step + r.id) % k.interval !== 0) continue;
+    const moved = modern && e.moved === b.step;
+    const acc = moved ? k.moveFire : 1;
+    if (acc <= 0) continue;
+    let t = byId(S, r.targetId);
+    if (modern && (!t || !live(t) || dist(r, t) > effectiveRange(r, e, be) + 0.2)) t = pickShot(S, r, e);
     if (!t) continue;
-    if ((b.step + r.id) % 2 !== 0) continue;
     const d = dist(r, t);
     if (d > effectiveRange(r, e, be) + 0.2) continue;
+    if (modern && !moved && r.state === 'holding') r.state = 'shooting';
     const et = rext(be, t);
-    let kills = missileKills({ w: S.w, be, shooter: r, target: t, es: e, et, dist: d });
+    let kills = missileKills({ w: S.w, be, shooter: r, target: t, es: e, et, dist: d }) * acc;
     // missiles into a melee hit friends too
     const friends = (S.cons.get(t) ?? []).filter((x) => x.o.side === r.side && !isRouting(x.o));
     if (friends.length) {
-      const share = Math.min(0.24, 0.07 * friends.length + 0.06);
+      const share = Math.min(0.24, 0.07 * friends.length + 0.06) * (modern ? 0.5 : 1);
       const ff = kills * share;
       kills -= ff * 0.5;
       for (const x of friends) {
@@ -724,11 +623,13 @@ function resolveMissiles(S: Ctx): void {
     }
     addDamage(S, t, r, kills);
     S.missHit.add(t);
+    if (k.shock > 0) shellShock(S, r, t, kills, acc, e);
     e.ammo--;
-    b.volleys.push({ fromX: r.x, fromY: r.y, toX: t.x, toY: t.y, step: b.step, count: Math.max(1, Math.round(arrowsIn(r))) });
+    b.volleys.push({ fromX: r.x, fromY: r.y, toX: t.x, toY: t.y, step: b.step, count: Math.max(1, Math.round(arrowsIn(r) * k.perMan)), proj: k.proj });
     r.fatigue = Math.min(100, r.fatigue + 0.05);
   }
-  if (b.volleys.length > T.VOLLEYS_KEPT) b.volleys.splice(0, b.volleys.length - T.VOLLEYS_KEPT);
+  const keep = S.ranged ? T.VOLLEYS_KEPT_FIRE : T.VOLLEYS_KEPT;
+  if (b.volleys.length > keep) b.volleys.splice(0, b.volleys.length - keep);
 }
 
 function applyDamage(S: Ctx): void {
@@ -795,7 +696,8 @@ function updateMorale(S: Ctx): void {
       }
       continue;
     }
-    const k = KIND[r.kind];
+    const k = statsOf(r);
+    const modern = (r.age ?? 0) > 0;
     const cs = S.cons.get(r);
     const steadyCons = cs ? cs.filter((x) => !isRouting(x.o)) : [];
     const lostN = e.lastMen - r.men;
@@ -804,7 +706,8 @@ function updateMorale(S: Ctx): void {
       // routers keep losing heart; they may rally later
       continue;
     }
-    let dm = -lostFrac * 100 * T.CASUALTY_MORALE * (S.missHit.has(r) && steadyCons.length === 0 ? 1.35 : 1);
+    // men who have only ever fought with blades take fire badly; those raised on it do not
+    let dm = -lostFrac * 100 * T.CASUALTY_MORALE * (!modern && S.missHit.has(r) && steadyCons.length === 0 ? 1.35 : 1);
     if (lostFrac > 0.03) dm -= (lostFrac - 0.03) * 100 * 1.3;
     const fl = S.flank.get(r) ?? 0;
     if (fl > 0) {
@@ -827,6 +730,7 @@ function updateMorale(S: Ctx): void {
     } else {
       e.meleeSteps = 0;
       if (!S.missHit.has(r)) dm += 0.45 + (be.general[r.side] ? 0.2 : 0);
+      else if (modern) dm += T.FIRE_DISCIPLINE;
     }
     if (r.fatigue > 70) dm -= 0.18;
     r.morale = clamp(r.morale + dm, 0, 100);
@@ -886,6 +790,7 @@ function separateFriends(S: Ctx): void {
         const ea = rext(S.be, a);
         const ec = rext(S.be, c);
         if (ea.role === 'screen' || ec.role === 'screen' || ea.role === 'kite' || ec.role === 'kite') continue;
+        if (S.ranged && isFlier(a) !== isFlier(c)) continue;
         const n = overlapNorm(a, c);
         if (n >= 0.85) continue;
         let dx = c.x - a.x;
@@ -937,6 +842,44 @@ export function assess(b: Battle): Assessment {
   return a;
 }
 
+/** Ranged ages: a firefight ends when one side goes in. Who may, and when. */
+function updatePress(S: Ctx): void {
+  const power: [number, number] = [0, 0];
+  for (const r of S.live) if (!isRouting(r)) power[r.side] += r.men * (0.5 + r.morale / 200) * rext(S.be, r).q * agePower(r.age ?? 0);
+  const t = S.b.step - T.DEPLOY_STEPS;
+  for (const s of [0, 1] as const) {
+    const o = (1 - s) as 0 | 1;
+    S.press[s] = (t >= 24 && power[s] >= 1.5 * power[o]) || (t >= 60 && power[s] >= 1.05 * power[o]) || t >= 96 || (S.b.kind === 'assault' && s === 0 && t >= 16);
+  }
+}
+
+function aiRanged(S: Ctx, r: Regiment, e: RegExt): void {
+  const flies = isFlier(r);
+  if (flies && e.ammo <= 0) return aiRearm(S, r, e);
+  switch (e.role) {
+    case 'front':
+      return aiLine(S, r, e);
+    case 'reserve':
+      return aiReserve(S, r, e);
+    case 'missile':
+      return aiGuns(S, r, e);
+    case 'screen':
+      if (flies) return aiHarass(S, r, e);
+      if (e.ammo <= 0) {
+        e.role = 'reserve';
+        return aiReserve(S, r, e);
+      }
+      return aiLoose(S, r, e);
+    case 'kite':
+      if (e.ammo > 0) return aiHarass(S, r, e);
+      e.role = 'wing';
+      e.phase = 'strike';
+      return aiCav(S, r, e);
+    case 'wing':
+      return aiCav(S, r, e);
+  }
+}
+
 /** Advance the battle by one sub-step. */
 export function stepBattle(world: World, b: Battle, be: BattleExt, rng: Rng): StepResult {
   const S = prepare(world, b, be, rng);
@@ -965,6 +908,7 @@ export function stepBattle(world: World, b: Battle, be: BattleExt, rng: Rng): St
       S.commit[s] = b.step >= T.DEPLOY_STEPS + 8 && ((b.phase !== 'skirmish' && (wav || lost >= 0.12)) || b.step >= T.DEPLOY_STEPS + 60);
     }
     computeContacts(S);
+    if (S.ranged) updatePress(S);
     // AI + movement, rotating the start so no side always moves first
     const n = S.live.length;
     for (let i = 0; i < n; i++) {
@@ -983,26 +927,28 @@ export function stepBattle(world: World, b: Battle, be: BattleExt, rng: Rng): St
         if (t && c && !isRouting(t) && c.c.gap > 0.12) moveTo(S, r, t.x, t.y, 0.25, 0);
         continue;
       }
-      switch (e.role) {
-        case 'front':
-          aiFront(S, r, e);
-          break;
-        case 'reserve':
-          aiReserve(S, r, e);
-          break;
-        case 'missile':
-          aiMissile(S, r, e);
-          break;
-        case 'screen':
-          aiScreen(S, r, e);
-          break;
-        case 'kite':
-          aiKite(S, r, e);
-          break;
-        case 'wing':
-          aiCav(S, r, e);
-          break;
-      }
+      if (r.age) aiRanged(S, r, e);
+      else
+        switch (e.role) {
+          case 'front':
+            aiFront(S, r, e);
+            break;
+          case 'reserve':
+            aiReserve(S, r, e);
+            break;
+          case 'missile':
+            aiMissile(S, r, e);
+            break;
+          case 'screen':
+            aiScreen(S, r, e);
+            break;
+          case 'kite':
+            aiKite(S, r, e);
+            break;
+          case 'wing':
+            aiCav(S, r, e);
+            break;
+        }
     }
     separateFriends(S);
     computeContacts(S);
@@ -1033,6 +979,12 @@ export function stepBattle(world: World, b: Battle, be: BattleExt, rng: Rng): St
     resolveMissiles(S);
     applyDamage(S);
     updateMorale(S);
+    if (S.ranged) {
+      for (const r of S.live) {
+        const e = rext(be, r);
+        e.still = e.moved === b.step ? 0 : (e.still ?? 0) + 1;
+      }
+    }
     for (const r of S.live) {
       const e = rext(be, r);
       if (e.chargeLeft > 0) e.chargeLeft--;
@@ -1042,7 +994,9 @@ export function stepBattle(world: World, b: Battle, be: BattleExt, rng: Rng): St
     if (b.phase === 'skirmish') {
       let pairs = 0;
       for (const r of S.live) if (r.state === 'melee') pairs++;
-      if (pairs >= 2) b.phase = 'clash';
+      // a firefight is the main engagement even before anyone closes
+      const fought = S.ranged && asm2.men[0] + asm2.men[1] < 0.93 * (b.sides[0].startMen + b.sides[1].startMen);
+      if (pairs >= 2 || fought) b.phase = 'clash';
     }
     if (b.phase === 'clash' || b.phase === 'skirmish') {
       for (let s = 0; s < 2; s++) {

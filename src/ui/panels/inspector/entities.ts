@@ -1,5 +1,6 @@
 // Inspector views for dynasties, cultures, religions, wars, armies and units.
 
+import { ERA_NAMES } from '../../../core/constants';
 import { TIER_NAMES } from '../../../core/constants';
 import type { Culture, EntityRef, Id, Religion } from '../../../core/types';
 import { ageOf, battleOfArmy, dominant, formatDate, isAlive, yearOf } from '../../../core/util';
@@ -102,7 +103,7 @@ export function cultureView(env: Env, id: Id): View {
           const info = safe(() => env.api.culture.innovationInfo(i), { id: i, name: nice(i), desc: '', icon: '' });
           wrap.appendChild(chip(info.name, undefined, env, `${info.name}\n${info.desc}`, info.icon));
         }
-        return [kv('Era', h('b', { text: eraName })), bar((c.era + 1) / 6, '#f0a35a'), h('div', { class: 'ws-dim wp-mini', text: `Era ${c.era + 1} of 6 - ${known.length} innovations known` }), known.length ? wrap : null];
+        return [kv('Era', h('b', { text: eraName })), bar((c.era + 1) / ERA_NAMES.length, '#f0a35a'), h('div', { class: 'ws-dim wp-mini', text: `Era ${c.era + 1} of ${ERA_NAMES.length} - ${known.length} innovations known` }), known.length ? wrap : null];
       }),
       sec('Traditions', () => {
         if (!c.traditions.length) return empty('None');

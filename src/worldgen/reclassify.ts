@@ -4,7 +4,7 @@
 import { Biome, SEA_LEVEL } from '../core/constants';
 import { markDirty, markDirtyRect } from '../core/grid';
 import type { World } from '../core/types';
-import { classifyLand, FERT_RANGE, FLORA_MAX } from './biomes';
+import { classifyLand, COAST_DEPTH, FERT_RANGE, FLORA_MAX } from './biomes';
 
 const WASTE_HEAL_MOISTURE = 200;
 
@@ -45,7 +45,7 @@ function targetBiome(world: World, x: number, y: number): number {
   const b = biome[i];
   if (h < SEA_LEVEL) {
     const d = SEA_LEVEL - h;
-    if (d <= 2) return Biome.Coast;
+    if (d <= COAST_DEPTH) return Biome.Coast;
     const H = world.height_;
     if (
       (x > 0 && height[i - 1] >= SEA_LEVEL) || (x < W - 1 && height[i + 1] >= SEA_LEVEL) ||

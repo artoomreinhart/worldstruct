@@ -256,7 +256,7 @@ export function findPath(
       const c = moveCost(w, ni, mode);
       if (c === Infinity) continue;
       const climb = Math.abs(w.height[ni] - w.height[cur]);
-      const step = (d & 1 ? 1.4142 : 1) * (c + (isWater(w, ni) ? 0 : climb * 0.6));
+      const step = (d & 1 ? 1.4142 : 1) * (c + (isWater(w, ni) ? 0 : climb * 0.35));
       const ng = gc + step;
       if (stamp[ni] === gen && ng >= g[ni]) continue;
       g[ni] = ng;

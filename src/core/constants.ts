@@ -5,18 +5,18 @@ export const MONTHS_PER_YEAR = 12;
 export const DAYS_PER_YEAR = DAYS_PER_MONTH * MONTHS_PER_YEAR; // 360
 
 /** Terrain height levels are integers 0..MAX_HEIGHT. Levels below SEA_LEVEL are sea floor. */
-export const MAX_HEIGHT = 31;
-export const SEA_LEVEL = 8;
+export const MAX_HEIGHT = 112;
+export const SEA_LEVEL = 24;
 /** Heights >= this are mountainous (slow, poor land); >= SNOW_LEVEL are snow-capped. */
-export const MOUNTAIN_LEVEL = 20;
-export const SNOW_LEVEL = 25;
+export const MOUNTAIN_LEVEL = 46;
+export const SNOW_LEVEL = 72;
 
 /** Renderer/world chunk edge in tiles. world.dirtyChunks holds chunk indices (cy * chunksX + cx). */
 export const CHUNK = 16;
 
 /** Render-space units: one tile is 1x1 on XZ, each height level is HEIGHT_STEP on Y. */
 export const TILE_SIZE = 1;
-export const HEIGHT_STEP = 0.3;
+export const HEIGHT_STEP = 0.2;
 
 export const Biome = {
   Ocean: 0,
@@ -103,6 +103,40 @@ export const TIER_POP = [0, 150, 800, 3000, 10000] as const;
 
 /** Realm ranks. */
 export const RANK_NAMES = ['Tribe', 'Chiefdom', 'Principality', 'Kingdom', 'Empire'] as const;
+
+// ---- technological eras ----
+/** Culture.era is an index into this list. */
+export const ERA_NAMES = [
+  'Stone Age', 'Bronze Age', 'Iron Age', 'Classical Age', 'Medieval Age', 'Renaissance',
+  'Industrial Age', 'Modern Age', 'Information Age', 'Fusion Age', 'Stellar Age',
+] as const;
+export const MAX_ERA = ERA_NAMES.length - 1;
+/**
+ * Looks and warfare change by "tech age": 0 covers every pre-industrial era (0..5), then each later era
+ * is its own age. Renderer models, unit names and battle weapons are keyed by tech age.
+ */
+export const TECH_AGE_NAMES = ['Classic', 'Industrial', 'Modern', 'Information', 'Fusion', 'Stellar'] as const;
+export const MAX_TECH_AGE = TECH_AGE_NAMES.length - 1;
+export const techAgeOfEra = (era: number): number => Math.max(0, Math.min(MAX_TECH_AGE, Math.floor(era || 0) - 5));
+
+/**
+ * What each of the seven regiment roles fields in each tech age (index = tech age). The role keeps its
+ * RegimentKind id throughout: `spearmen` stay the anti-mounted line, `archers` the long-range support,
+ * `skirmishers` the loose-order harassers, `cavalry` the shock arm, `horse_archers` the fast shooters.
+ */
+export const UNIT_NAMES = {
+  infantry: ['Infantry', 'Line Infantry', 'Riflemen', 'Mechanized Infantry', 'Exo Troopers', 'Void Legionnaires'],
+  spearmen: ['Spearmen', 'Grenadiers', 'Machine Gunners', 'Anti-Armour Teams', 'Rail Gunners', 'Plasma Lancers'],
+  archers: ['Archers', 'Field Artillery', 'Howitzers', 'Rocket Batteries', 'Plasma Artillery', 'Singularity Batteries'],
+  skirmishers: ['Skirmishers', 'Sharpshooters', 'Snipers', 'Drone Operators', 'Combat Drones', 'Nanite Swarms'],
+  cavalry: ['Cavalry', 'Dragoons', 'Tanks', 'Battle Tanks', 'Hover Tanks', 'Titan Walkers'],
+  horse_archers: ['Horse Archers', 'Armoured Cars', 'Gunships', 'Attack Helicopters', 'Grav Skimmers', 'Starfighters'],
+  guard: ['Guard', 'Imperial Guard', 'Special Forces', 'Cyber Commandos', 'Mech Walkers', 'Ascended Guard'],
+} as const;
+
+/** What a missile volley is made of; the renderer draws each differently. */
+export const PROJECTILE_KINDS = ['arrow', 'bullet', 'shell', 'rocket', 'laser', 'plasma'] as const;
+export type ProjectileKind = (typeof PROJECTILE_KINDS)[number];
 
 /** Tactical battles advance this many sub-steps per tick (day). */
 export const BATTLE_STEPS_PER_DAY = 6;

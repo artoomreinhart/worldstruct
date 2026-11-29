@@ -2,12 +2,13 @@
 
 import { isCoastal } from '../core/grid';
 import { addMod, clamp, modSum, pruneMods, realmSettlements, shareOf, years, isAlive } from '../core/util';
-import type { Government, Id, Realm, Settlement } from '../core/types';
+import type { CultureValues, Government, Id, Realm, Settlement } from '../core/types';
 import {
   atWar,
   cultureMod,
   initExt,
   liveRealms,
+  modernityOf,
   personalityOf,
   realmOf,
   TUNE,
@@ -149,7 +150,8 @@ function upkeepRealm(p: PCtx, r: Realm): void {
   if (r.treasury > cap) {
     const spend = (r.treasury - cap) * 0.05;
     r.treasury -= spend;
-    r.prestige += spend / 10;
+    // later economies are vastly richer; glory does not grow with them
+    r.prestige += spend / (10 * (1 + 2 * modernityOf(p, r.cultureId)));
   }
   r.ext.warLegit = (r.ext.warLegit ?? 0) * 0.97;
 }
@@ -181,8 +183,10 @@ function updateRank(p: PCtx, r: Realm): void {
   const sets = realmSettlements(p.world, r.id, true);
   let pop = 0;
   for (const s of sets) pop += s.pop;
-  let up = rankForSize(sets.length, pop, 1);
-  const down = rankForSize(sets.length, pop, 0.8);
+  // in the crowded later ages it takes far more people to count as a great power
+  const crowd = 1 + 0.4 * modernityOf(p, r.cultureId);
+  let up = rankForSize(sets.length, pop / crowd, 1);
+  const down = rankForSize(sets.length, pop / crowd, 0.8);
   const liege = realmOf(p, r.liegeId);
   if (liege) up = Math.min(up, Math.max(liege.rank, 0));
   if (up > r.rank) {
@@ -298,6 +302,7 @@ function evolveGovernment(p: PCtx, r: Realm): void {
   const era = culture?.era ?? 0;
   const v = culture?.values;
   const gov = r.government;
+  if (era >= MODERN_STATE_ERA && v && modernReform(p, r, era, v)) return;
   if (gov === 'tribal') {
     if (r.rank >= 1 && p.rng.chance(0.5)) setGovernment(p, r, 'chiefdom');
     return;
@@ -338,6 +343,37 @@ function evolveGovernment(p: PCtx, r: Realm): void {
   if (gov === 'feudal' && r.rank >= 4 && era >= 4 && v && v.hierarchy > 0.2 && p.rng.chance(0.05)) {
     setGovernment(p, r, 'despotic');
   }
+}
+
+/** From the Industrial Age old orders give way: clans become states and crowns face reformers. */
+const MODERN_STATE_ERA = 6;
+
+/** The government a modern people with these values builds. */
+function modernForm(p: PCtx, r: Realm, v: CultureValues, hierarchy: number): Government | null {
+  if (hierarchy < 0.05) {
+    const cap = p.world.settlements.get(r.capitalId);
+    return v.mercantilism > 0.35 && cap && isCoastal(p.world, cap.x, cap.y) ? 'merchant_republic' : 'republic';
+  }
+  return hierarchy > 0.4 ? 'despotic' : null;
+}
+
+/** Yearly chance of a modern reform. Returns true when the government changed. */
+function modernReform(p: PCtx, r: Realm, era: number, v: CultureValues): boolean {
+  const gov = r.government;
+  const age = era - MODERN_STATE_ERA + 1;
+  let next: Government | null = null;
+  if (gov === 'tribal' || gov === 'chiefdom' || gov === 'nomadic') {
+    if (p.rng.chance(0.12)) next = modernForm(p, r, v, v.hierarchy) ?? 'feudal';
+  } else if (gov === 'feudal') {
+    if (p.rng.chance(0.012 * age)) next = modernForm(p, r, v, v.hierarchy);
+  } else if (gov === 'despotic') {
+    if (era >= 7 && v.hierarchy < -0.1 && p.rng.chance(0.008 * age)) next = 'republic';
+  } else if (gov === 'theocracy') {
+    if (era >= 7 && v.piety < 0 && p.rng.chance(0.02)) next = 'republic';
+  }
+  if (!next || next === gov) return false;
+  setGovernment(p, r, next);
+  return true;
 }
 
 function shiftLaws(p: PCtx, r: Realm): void {

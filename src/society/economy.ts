@@ -5,6 +5,9 @@ import { Biome, DAYS_PER_MONTH, Resource, Structure } from '../core/constants';
 import { inBounds, isCoastal, markDirtyIndex } from '../core/grid';
 import { clamp, dominant, modSum, pruneMods, seasonOf } from '../core/util';
 import type { Settlement } from '../core/types';
+import {
+  cityPull, developmentEra, exportShare, foodEra, housingEra, levyShare, prosperityEra, taxEra, tradeEra,
+} from './eras';
 import { destroySettlement, updateTier } from './lifecycle';
 import { plagueMonthly } from './plague';
 import type { Soc } from './state';
@@ -47,14 +50,13 @@ const RES_WEALTH: Record<number, number> = {
   [Resource.Copper]: 0.3,
 };
 
-/** Share of a settlement's harvest that flows into the regional food pool (hinterland feeding the towns). */
-const EXPORT_FRAC = 0.3;
 /** Radius within which neighbours share food. */
 const POOL_RADIUS = 11;
 
 /** How strongly a settlement draws on the neighbourhood food pool: cities pull harder than hamlets. */
 const poolWeight = (s: Settlement): number => (s.ext.pw as number | undefined) ?? computeWeight(s);
-const computeWeight = (s: Settlement): number => Math.pow(s.pop, 1.2) * (1 + 0.15 * s.tier) + 20;
+const computeWeight = (s: Settlement, pull: number = s.ext.pull ?? cityPull(0)): number =>
+  Math.pow(s.pop, pull) * (1 + 0.15 * s.tier) + 20;
 
 const SLOW_KEYS: ModKey[] = [
   'popGrowth', 'foodYield', 'taxIncome', 'tradeIncome', 'buildSpeed', 'manpower', 'fortification', 'unrest', 'health',
@@ -89,7 +91,7 @@ export function monthlySettlement(S: Soc, s: Settlement): void {
 
   // ---- tile scan: food, housing, resource wealth, flooding, ruins, lumbering ----
   let foodRaw = 0;
-  const houseEra = 1 + 0.09 * era;
+  const houseEra = housingEra(era);
   let housingCap = 25;
   let docks = 0;
   let resWealth = 0;
@@ -190,11 +192,13 @@ export function monthlySettlement(S: Soc, s: Settlement): void {
   const links = s.tradeLinks.length;
 
   // ---- food ----
-  const eraMult = 1 + 0.16 * era + s.development / 350;
+  const eraMult = foodEra(era) + s.development / 350;
   const dmg = (1 - s.devastation / 150) * (s.occupiedBy !== null ? 0.75 : 1) * (s.plague ? 0.9 : 1);
   const foodOwn = foodRaw * eraMult * clamp(1 + mFood, 0.3, 2.5) * dmg;
-  // regional pool: every settlement puts EXPORT_FRAC of its harvest into the pool of its neighbourhood and
-  // draws from the pools around it in proportion to its weight there, so towns live off their hinterland.
+  // regional pool: every settlement puts its exported share into the pool of its neighbourhood and draws
+  // from the pools around it in proportion to its weight there, so towns live off their hinterland.
+  const exported = exportShare(era);
+  s.ext.pull = cityPull(era);
   const near = S.nearSettlements(s.x, s.y, POOL_RADIUS);
   const myWeight = computeWeight(s);
   s.ext.pw = myWeight;
@@ -211,10 +215,10 @@ export function monthlySettlement(S: Soc, s: Settlement): void {
     imported += (exp * myWeight) / Math.max(myWeight, (o.ext.pAtt as number | undefined) ?? ow);
   }
   // my own share of my own pool
-  imported += (foodOwn * EXPORT_FRAC * myWeight) / Math.max(myWeight, att);
+  imported += (foodOwn * exported * myWeight) / Math.max(myWeight, att);
   s.ext.pAtt = att;
-  s.ext.pExp = foodOwn * EXPORT_FRAC;
-  const foodCap = foodOwn * (1 - EXPORT_FRAC) + imported;
+  s.ext.pExp = foodOwn * exported;
+  const foodCap = foodOwn * (1 - exported) + imported;
   const production = foodCap * SEASON_FOOD[seasonOf(tick)];
   let net = production - s.pop;
   if (net < 0 && s.wealth > 5) {
@@ -260,6 +264,7 @@ export function monthlySettlement(S: Soc, s: Settlement): void {
   const foodRatio = clamp(foodCap / Math.max(1, s.pop), 0, 3);
   const pTarget = clamp(
     25 +
+      prosperityEra(era) +
       (foodRatio - 1) * 15 +
       s.development * 0.2 +
       Math.min(20, links * 3.5) +
@@ -274,10 +279,10 @@ export function monthlySettlement(S: Soc, s: Settlement): void {
   );
   s.prosperity = clamp(s.prosperity + (pTarget - s.prosperity) * 0.15, 0, 100);
   s.taxIncome =
-    s.pop * 0.01 * (0.5 + s.prosperity / 100) * clamp(1 + mTax, 0.2, 3) * (1 + 0.12 * Math.min(3, markets)) * (1 - s.unrest / 200) *
+    s.pop * 0.01 * taxEra(era) * (0.5 + s.prosperity / 100) * clamp(1 + mTax, 0.2, 3) * (1 + 0.12 * Math.min(3, markets)) * (1 - s.unrest / 200) *
     (s.occupiedBy !== null ? 0.3 : 1);
   const tradeMult = clamp(1 + mTrade, 0.2, 3) * (1 + 0.2 * Math.min(2, markets));
-  const gain = s.taxIncome * 1.4 + tradeIncome(S, s) * tradeMult + resWealth * clamp(1 + mTrade * 0.5, 0.3, 2) + s.buildings[Structure.Workshop] * 0.8;
+  const gain = s.taxIncome * 1.4 + tradeIncome(S, s) * tradeMult * tradeEra(era) + resWealth * clamp(1 + mTrade * 0.5, 0.3, 2) + s.buildings[Structure.Workshop] * 0.8;
   s.wealth = clamp(s.wealth + gain, 0, 5000 + s.pop * 5);
   if (s.wealth > s.pop * 8) s.wealth -= (s.wealth - s.pop * 8) * 0.02; // idle riches leak away (feasts, theft, upkeep)
 
@@ -307,7 +312,7 @@ export function monthlySettlement(S: Soc, s: Settlement): void {
   s.unrest = clamp(s.unrest + clamp((tTarget - s.unrest) * 0.25, -6, 6), 0, 100);
 
   // ---- manpower, forts, garrison, development, devastation ----
-  s.manpowerMax = s.pop * 0.08 * clamp(1 + mManpower, 0.3, 2);
+  s.manpowerMax = s.pop * levyShare(era) * clamp(1 + mManpower, 0.3, 2);
   s.manpower = clamp(s.manpower + (s.manpowerMax - s.manpower) / 24, 0, s.manpowerMax);
   const fb = fortBase(S, s);
   s.fortLevel = fb > 0 ? clamp(Math.round(fb + mFort * 2), 0, 4) : 0;
@@ -316,12 +321,12 @@ export function monthlySettlement(S: Soc, s: Settlement): void {
   );
   let kinds = 0;
   for (let k = 1; k < s.buildings.length; k++) if (s.buildings[k] > 0) kinds++;
-  const devTarget = clamp(era * 12 + Math.min(25, s.wealth / 40) + s.tier * 8 + kinds * 2, 0, 100);
+  const devTarget = clamp(developmentEra(era) + Math.min(25, s.wealth / 40) + s.tier * 8 + kinds * 2, 0, 100);
   s.development = clamp(s.development + (devTarget - s.development) * 0.02, 0, 100);
   if (s.occupiedBy === null) s.devastation = Math.max(0, s.devastation - Math.max(0.15, s.devastation * 0.03));
 
   // ---- plague ----
-  plagueMonthly(S, s, mHealth);
+  plagueMonthly(S, s, mHealth, era);
   if (!alive(S, s)) return;
 
   // ---- building & territory ----

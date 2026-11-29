@@ -33,5 +33,11 @@ export interface Kit {
   temple(b: VoxelBuilder, level: number): void;
 }
 
-export interface StructureArgs { style: ArchStyle; level: number; variant: number }
+export interface StructureArgs {
+  style: ArchStyle;
+  level: number;
+  variant: number;
+  /** Tech age; 0 for classic generators, 1..5 inside models/eras/. */
+  age?: number;
+}
 export type Gen = (b: VoxelBuilder, a: StructureArgs) => void;

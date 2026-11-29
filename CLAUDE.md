@@ -74,7 +74,7 @@ systems with `ctx.addSystem` and subscribes to `ctx.events`. Order is in `src/mo
 - 1 tick = 1 day, 30-day months, 360-day years. Speeds are 3 / 12 / 45 / 150 ticks per second.
 - A tribe starts at 60–120 people. Tiers: village 150, town 800, city 3000, metropolis 10000.
 - By year ~100 the starting tribes should have spread into a few settlements each; by year ~300 a
-  medium map (192x128) should hold 100–250 settlements, a few hundred thousand people, 15–40 independent
+  medium map (288x192) should hold 200–350 settlements, a few hundred thousand people, 20–60 independent
   realms of mixed rank, several cultures descended from the originals and a handful of competing faiths.
 - Wars are frequent but not constant (a realm spends maybe a fifth of its time at war). Levies are
   roughly 5–10% of population. Realms rise, fragment on bad successions and get absorbed — no eternal
@@ -122,6 +122,12 @@ systems with `ctx.addSystem` and subscribes to `ctx.events`. Order is in `src/mo
   in headless runs nobody listens, which is fine.
 - **Structure looks** are derived by the renderer: architecture style from the owning settlement's
   dominant culture (`culture.archStyle`), tint from the realm colour (temples: the dominant faith colour).
+- **Eras and tech ages:** `Culture.era` indexes `ERA_NAMES` (0..10). Looks and warfare are keyed by
+  `techAgeOfEra(era)` (0 = all pre-industrial eras, then one per later era): unit names in `UNIT_NAMES`,
+  models in `render/models/eras/` selected by `ModelSpec.age`, `Regiment.age` / `Volley.proj` in battles.
+  Anything that raises a culture's era must emit `cultureEraAdvanced` so buildings are redrawn.
+- **Terrain heights:** levels 0..`MAX_HEIGHT` (112) with sea at 24. Express height rules relative to
+  `SEA_LEVEL` / `MOUNTAIN_LEVEL`. Old (version 1) saves are rescaled on load in `core/save.ts`.
 - **Tactical battles:** when hostile armies meet, military creates a `Battle` in `world.battles` (types.ts)
   and deploys each army as `Regiment`s on the real terrain around the battle centre. Military simulates it
   in `BATTLE_STEPS_PER_DAY` sub-steps per tick (advance, missile volleys, cavalry flanking and charges,
@@ -130,3 +136,4 @@ systems with `ctx.addSystem` and subscribes to `ctx.events`. Order is in `src/mo
   it ends. The renderer draws every regiment as a formation of soldier figures plus volleys and the fallen;
   the UI offers to watch (camera focus + `app.setWatchSpeed(WATCH_TPS)` slow motion) and shows a live
   battle panel. Armies in a battle have `state === 'fighting'` and do not move on the strategic map.
+  While a battle is active the renderer hides scenery and flattens buildings on its field.

@@ -1,7 +1,8 @@
-// ASCII preview of a tactical battle:  npx tsx src/military/tactical/preview.ts [seed] [preset] [terrain] [everySteps]
+// ASCII preview of a tactical battle:
+//   npx tsx src/military/tactical/preview.ts [seed] [preset] [terrain] [everySteps] [attAge] [defAge]
 // presets: even | steppe | big | small | horde | archers   terrain: flat | lake | hill | forest | coast
 
-import { Biome } from '../../core/constants';
+import { Biome, MOUNTAIN_LEVEL } from '../../core/constants';
 import type { Battle, Culture, RegimentKind } from '../../core/types';
 import { createMil, buildHash } from '../mil';
 import { makeCharacter, makeRealm, makeSettlement, setup } from '../testkit';
@@ -28,7 +29,7 @@ export function render(b: Battle, w: ReturnType<typeof setup>['world']): string 
       let ch = ' ';
       if (d <= b.radius) {
         const i = Math.round(y) * w.width + Math.round(x);
-        ch = w.biome[i] <= Biome.Lake ? '~' : w.flora[i] >= 2 ? 't' : w.height[i] >= 12 ? '^' : '.';
+        ch = w.biome[i] <= Biome.Lake ? '~' : w.flora[i] >= 2 ? 't' : w.height[i] >= MOUNTAIN_LEVEL ? '^' : '.';
       }
       grid[r].push(ch);
     }
@@ -64,8 +65,12 @@ export interface SimOpts {
   every?: number;
   verbose?: boolean;
   observer?: (b: Battle) => void;
-  /** Scale the attacker's soldiers (for strength tests). */
+  /** Scale a side's soldiers (for strength tests). */
   attMul?: number;
+  defMul?: number;
+  /** Put a side in a tech age (0..5) instead of the preset's era. */
+  attAge?: number;
+  defAge?: number;
   attQuality?: number;
 }
 
@@ -87,8 +92,10 @@ export function simulate(o: SimOpts): Battle {
     archers: { a: [1400, 2, [], ['iron_working'], 'mercantile', 1.1], d: [1400, 1, ['forest_folk'], [], 'seafaring', 1] },
   };
   const c = cfg[preset] ?? cfg.even;
-  w.cultures.set(1, culture(1, c.a[1], c.a[4], c.a[2], c.a[3]));
-  w.cultures.set(2, culture(2, c.d[1], c.d[4], c.d[2], c.d[3]));
+  // era 5 is the last classic one; every era after it is its own tech age
+  const eraFor = (age: number | undefined, era: number) => (age === undefined ? era : age + 5);
+  w.cultures.set(1, culture(1, eraFor(o.attAge, c.a[1]), c.a[4], c.a[2], c.a[3]));
+  w.cultures.set(2, culture(2, eraFor(o.defAge, c.d[1]), c.d[4], c.d[2], c.d[3]));
   const a = makeRealm(w, 1, 'Avaria', { cultureId: 1 });
   const d = makeRealm(w, 2, 'Zulhai', { cultureId: 2 });
   makeSettlement(w, a, 11, 10, 10, { manpower: 0 });
@@ -111,7 +118,7 @@ export function simulate(o: SimOpts): Battle {
   }
   const war = k.mil.declareWar(1, 2, { kind: 'conquest', targetSettlementIds: [21], claimantId: null })!;
   const A = k.mil.spawnArmy({ realmId: 1, x: cx - 1, y: cy, soldiers: Math.round(c.a[0] * (o.attMul ?? 1)), homeSettlementId: 11, warId: war.id });
-  const D = k.mil.spawnArmy({ realmId: 2, x: cx, y: cy, soldiers: c.d[0], homeSettlementId: 21, warId: war.id });
+  const D = k.mil.spawnArmy({ realmId: 2, x: cx, y: cy, soldiers: Math.round(c.d[0] * (o.defMul ?? 1)), homeSettlementId: 21, warId: war.id });
   A.quality = o.attQuality ?? c.a[5];
   D.quality = c.d[5];
   A.state = 'marching';
@@ -120,7 +127,7 @@ export function simulate(o: SimOpts): Battle {
   let b: Battle | null;
   if (preset === 'assault') {
     const rs = w.settlements.get(21)!;
-    rs.garrison = 80;
+    rs.garrison = 80 * (o.defMul ?? 1);
     rs.fortLevel = 3;
     rs.x = 24;
     rs.y = 24;
@@ -163,6 +170,60 @@ export function simulate(o: SimOpts): Battle {
   return b;
 }
 
+export interface MatchStats {
+  n: number;
+  /** Battles won by side 0, the attacker. */
+  wins: number;
+  days: number;
+  daysRange: [number, number];
+  winnerLoss: number;
+  winnerRange: [number, number];
+  loserLoss: number;
+  loserRange: [number, number];
+  /** Mean share lost by side 0 and side 1. */
+  sideLoss: [number, number];
+  /** Battles that ran into the step cap. */
+  timeouts: number;
+}
+
+/** Fight the same matchup over seeds 1..n. Ranges are the 10th and 90th percentiles. */
+export function matchup(o: Omit<SimOpts, 'seed'>, n: number): MatchStats {
+  let wins = 0;
+  let timeouts = 0;
+  const dur: number[] = [];
+  const winL: number[] = [];
+  const loseL: number[] = [];
+  const side: [number[], number[]] = [[], []];
+  for (let seed = 1; seed <= n; seed++) {
+    const b = simulate({ ...o, seed });
+    const w = b.winner ?? 0;
+    if (w === 0) wins++;
+    const frac = (s: number) => b.sides[s].losses / Math.max(1, b.sides[s].startMen);
+    side[0].push(frac(0));
+    side[1].push(frac(1));
+    winL.push(frac(w));
+    loseL.push(frac(1 - w));
+    dur.push(b.step / 6);
+    if (b.endTick === null || b.step >= 150) timeouts++;
+  }
+  const avg = (a: number[]) => a.reduce((x, y) => x + y, 0) / Math.max(1, a.length);
+  const q = (a: number[], p: number) => [...a].sort((x, y) => x - y)[Math.floor(p * (a.length - 1))];
+  const range = (a: number[]): [number, number] => [q(a, 0.1), q(a, 0.9)];
+  return {
+    n,
+    wins,
+    days: avg(dur),
+    daysRange: range(dur),
+    winnerLoss: avg(winL),
+    winnerRange: range(winL),
+    loserLoss: avg(loseL),
+    loserRange: range(loseL),
+    sideLoss: [avg(side[0]), avg(side[1])],
+    timeouts,
+  };
+}
+
 if (/preview.ts$/.test(process.argv[1] ?? '')) {
-  simulate({ seed: Number(process.argv[2] ?? 1), preset: process.argv[3] ?? 'even', terrain: process.argv[4] ?? 'flat', every: Number(process.argv[5] ?? 6), verbose: true });
+  const age = (i: number) => (process.argv[i] ? Number(process.argv[i]) : undefined);
+  simulate({ seed: Number(process.argv[2] ?? 1), preset: process.argv[3] ?? 'even', terrain: process.argv[4] ?? 'flat', every: Number(process.argv[5] ?? 6), attAge: age(6), defAge: age(7) ?? age(6), verbose: true });
 }

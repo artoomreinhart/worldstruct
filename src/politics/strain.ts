@@ -4,7 +4,7 @@
 import { dist } from '../core/grid';
 import { clamp, realmTree, shareOf } from '../core/util';
 import type { Realm, Settlement } from '../core/types';
-import { charOf, TUNE, type PCtx } from './base';
+import { charOf, modernityOf, TUNE, type PCtx } from './base';
 
 /** Settlements the crown can govern comfortably. */
 export function realmCapacity(p: PCtx, r: Realm): number {
@@ -15,6 +15,8 @@ export function realmCapacity(p: PCtx, r: Realm): number {
   if (era >= 2) cap += 1;
   if (era >= 3) cap += 2;
   if (era >= 4) cap += 2;
+  // railways, telegraphs and later networks let one government reach much further, though never without limit
+  if (era >= 6) cap += 2 * (Math.min(era, 10) - 5);
   if (r.government === 'despotic') cap += 3;
   else if (r.government === 'tribal' || r.government === 'nomadic') cap -= 1;
   return cap;
@@ -48,7 +50,9 @@ export function disaffection(p: PCtx, s: Settlement, owner: Realm, over: number)
   if (owner.capitalId === s.id) d -= 15;
   else {
     const cap = p.world.settlements.get(owner.capitalId);
-    if (cap) d += Math.min(10, dist(s.x, s.y, cap.x, cap.y) / 4);
+    // distance from the capital matters less as news and troops travel faster
+    const comms = 1 - 0.13 * modernityOf(p, owner.cultureId);
+    if (cap) d += Math.min(10, dist(s.x, s.y, cap.x, cap.y) / 4) * comms;
   }
   d += (1 - shareOf(s.cultures, owner.cultureId)) * 8;
   d += (1 - shareOf(s.religions, owner.religionId)) * 6 * (2.2 - owner.tolerance * 0.6);

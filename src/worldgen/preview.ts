@@ -10,7 +10,7 @@ const flags = process.argv.slice(2).filter((a) => a.startsWith('--'));
 const seed = +(args[0] ?? 1);
 const layout = (args[1] ?? 'continents') as any;
 const size = args[2] ?? 'small';
-const [W, H] = size === 'large' ? [256, 176] : size === 'medium' ? [192, 128] : [128, 96];
+const [W, H] = size === 'large' ? [384, 256] : size === 'medium' ? [288, 192] : [192, 128];
 const step = +(flags.find((f) => f.startsWith('--step='))?.slice(7) ?? 1);
 const ansi = flags.includes('--ansi');
 const showH = flags.includes('--height');

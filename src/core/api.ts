@@ -238,6 +238,11 @@ export interface CultureApi {
   innovationInfo(id: string): InfoEntry;
   ethosInfo(ethos: string): InfoEntry;
   eraName(era: number): string;
+  /**
+   * Bring a culture up to `era` at once (never backwards): grants the innovations of every earlier era,
+   * chronicles it and emits `cultureEraAdvanced`. Used for advanced starts and divine inspiration.
+   */
+  advanceToEra(cultureId: Id, era: number): void;
 }
 
 // ---------------------------------------------------------------------------

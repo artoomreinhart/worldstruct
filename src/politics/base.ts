@@ -90,6 +90,9 @@ export function pstate(p: PCtx): { [k: string]: any } {
   return e.politics;
 }
 
+/** Machine ages a realm's culture has entered: 0 up to the Renaissance, 1 Industrial .. 5 Stellar. */
+export const modernityOf = (p: PCtx, cultureId: Id): number => Math.max(0, (p.world.cultures.get(cultureId)?.era ?? 0) - 5);
+
 export const num = (v: unknown, d = 0): number => (typeof v === 'number' && Number.isFinite(v) ? v : d);
 
 export const monthIndex = (tick: number): number => Math.floor(tick / DAYS_PER_MONTH);

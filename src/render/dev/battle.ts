@@ -2,8 +2,10 @@
 // Two armies (14 regiments each) deploy, advance, trade arrow volleys, send cavalry round the wings, clash,
 // one side breaks and runs, the other pursues; then the battle ends and is deleted from world.battles.
 // It writes plain `Battle` / `Regiment` data, stepping `battle.step` BATTLE_STEPS_PER_DAY times per fake day.
+// URL params (read here so every dev page shares them): age=0..5 is the tech age of both sides, age2=0..5 gives
+// the second side its own. Later ages open fire along the whole line before closing, with matching projectiles.
 
-import { Biome, BATTLE_STEPS_PER_DAY } from '../../core/constants';
+import { Biome, BATTLE_STEPS_PER_DAY, MAX_TECH_AGE, UNIT_NAMES, type ProjectileKind } from '../../core/constants';
 import type { Army, Battle, Regiment, RegimentKind, RegimentState, Settlement, World } from '../../core/types';
 
 const STEPS = BATTLE_STEPS_PER_DAY;
@@ -39,6 +41,22 @@ const LAYOUT: Array<[RegimentKind, Role, number, number]> = [
   ['cavalry', 'wing', 0.5, -8.2], ['cavalry', 'wing', 0.5, 8.2], ['horse_archers', 'wing', 1.2, -10],
 ];
 
+/** What each role throws in each age, as the military simulation is expected to report it. */
+function projectileFor(age: number, kind: RegimentKind): ProjectileKind {
+  const big = kind === 'archers' || kind === 'cavalry';
+  if (age <= 0) return 'arrow';
+  if (age <= 2) return kind === 'archers' || (age === 2 && big) ? 'shell' : 'bullet';
+  if (age === 3) return kind === 'cavalry' ? 'shell' : kind === 'archers' || kind === 'spearmen' || kind === 'horse_archers' ? 'rocket' : 'bullet';
+  if (age === 4) return big ? 'plasma' : 'laser';
+  return big || kind === 'spearmen' ? 'plasma' : 'laser';
+}
+
+function urlAge(name: string): number | undefined {
+  if (typeof location === 'undefined') return undefined;
+  const v = new URLSearchParams(location.search).get(name);
+  return v === null ? undefined : Math.max(0, Math.min(MAX_TECH_AGE, Math.floor(Number(v) || 0)));
+}
+
 export interface BattleSim {
   battle: Battle;
   cx: number;
@@ -72,7 +90,9 @@ function landFraction(world: World, cx: number, cy: number, hx: number, hy: numb
   return n ? good / n : 0;
 }
 
-export function buildBattleSim(world: World, opts: { angle?: number } = {}): BattleSim {
+export function buildBattleSim(world: World, opts: { angle?: number; age?: number; age2?: number } = {}): BattleSim {
+  const ageA = opts.age ?? urlAge('age') ?? 0;
+  const ages = [ageA, opts.age2 ?? urlAge('age2') ?? ageA];
   // find flat land near a settlement
   const sets = Array.from(world.settlements.values()).sort((a, b) => b.tier - a.tier);
   let best = { x: world.width / 2, y: world.height_ / 2, f: -1, s: null as Settlement | null };
@@ -143,7 +163,7 @@ export function buildBattleSim(world: World, opts: { angle?: number } = {}): Bat
       const men = KIND_MEN[kind];
       const reg: Regiment = {
         id: rid++, armyId: side ? armyB.id : armyA.id, realmId: side ? 3 : 1, side: side as 0 | 1, kind,
-        name: `${idx + 1}th ${kind}`, men, startMen: men, morale: 90, fatigue: 0, x: cx, y: cy, facing: side ? A + Math.PI : A,
+        name: `${idx + 1}th ${UNIT_NAMES[kind][ages[side]]}`, age: ages[side], men, startMen: men, morale: 90, fatigue: 0, x: cx, y: cy, facing: side ? A + Math.PI : A,
         frontage: KIND_FRONTAGE[kind], state: 'deploying', targetId: null, hasGeneral: role === 'guard', kills: 0,
       };
       regiments.push(reg);
@@ -199,6 +219,9 @@ export function buildBattleSim(world: World, opts: { angle?: number } = {}): Bat
     const routing = side === 1 && d >= sc.routAt;
     if (routing) return 'routing';
     if (d < 2) return 'deploying';
+    // gunpowder and after: the line, the shock arm and the fast shooters trade fire before closing
+    const fireArm = (sc.reg.age ?? 0) > 0 && (sc.role === 'front' || sc.role === 'guard' || sc.role === 'wing');
+    if (fireArm && d >= 3.2 && d < 4.7 && (sc.role !== 'wing' || d < 4)) return 'shooting';
     if (side === 0 && d >= 9.6) {
       if (sc.role === 'front' || sc.role === 'wing') return d < 13 ? 'pursuing' : 'holding';
       return d < 13 ? 'advancing' : 'holding';
@@ -301,11 +324,14 @@ export function buildBattleSim(world: World, opts: { angle?: number } = {}): Bat
         const dx = e.x - r.x;
         const dy = e.y - r.y;
         const dl = Math.hypot(dx, dy) || 1;
-        battle.volleys.push({ fromX: r.x + (dx / dl) * 0.4, fromY: r.y + (dy / dl) * 0.4, toX: e.x, toY: e.y, step: stepNo, count: Math.round(r.men / 5) });
+        battle.volleys.push({
+          fromX: r.x + (dx / dl) * 0.4, fromY: r.y + (dy / dl) * 0.4, toX: e.x, toY: e.y, step: stepNo, count: Math.round(r.men / 5),
+          proj: projectileFor(r.age ?? 0, r.kind),
+        });
         e.men = Math.max(e.men - r.men * 0.004, 30);
       }
     }
-    while (battle.volleys.length > 16) battle.volleys.shift();
+    while (battle.volleys.length > 24) battle.volleys.shift();
     battle.phase = d < 2 ? 'deploy' : d < 5.4 ? 'skirmish' : d < 8.4 ? 'clash' : d < 11.5 ? 'rout' : 'over';
     if (d >= 11.5 && battle.endTick === null) {
       battle.endTick = world.tick;

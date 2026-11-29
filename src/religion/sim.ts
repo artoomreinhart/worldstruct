@@ -192,6 +192,17 @@ export function pressureStep(rt: Rt, s: Settlement): void {
 // monthly work
 // ---------------------------------------------------------------------------
 
+/** Fervour lost (0..10 points) according to how far into the machine ages a faith's followers live. */
+export function secularCooling(rt: Rt, cultureW: Record<Id, number>): number {
+  let weight = 0;
+  let modern = 0;
+  for (const k in cultureW) {
+    weight += cultureW[k];
+    modern += cultureW[k] * Math.max(0, (rt.world.cultures.get(+k)?.era ?? 0) - 5);
+  }
+  return weight > 0 ? Math.min(10, (2 * modern) / weight) : 0;
+}
+
 function fervorStep(rt: Rt, r: Religion): void {
   const { world } = rt;
   const st = statsOf(rt, r.id);
@@ -203,6 +214,8 @@ function fervorStep(rt: Rt, r: Religion): void {
   const lastWar = (r.ext.lastHolyWarTick as number | undefined) ?? r.foundedTick;
   if (world.tick - lastWar > years(10)) target -= 3;
   if (r.ext.favorState === 'venerate' || r.ext.favorState === 'devil') target += 8;
+  // faiths whose flocks live in the machine ages burn cooler: a secular age, not a godless one
+  target -= secularCooling(rt, st.cultureW);
   // a living founder-prophet keeps the flame
   const founder = r.founderId !== null ? world.characters.get(r.founderId) : undefined;
   if (isAlive(founder) && founder.religionId === r.id) target += 4;

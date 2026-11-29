@@ -372,7 +372,8 @@ function pickHue(rt: Rt): number {
 // ---------------------------------------------------------------------------
 
 const ADVANCED: ReligionKind[] = ['henotheism', 'monotheism', 'dualism', 'philosophy', 'pantheism', 'mystery_cult'];
-const ERA_MUL = [0.35, 1, 1.8, 2.3, 2.6, 2.8];
+// how readily faiths turn to higher forms: rising to the Renaissance, then settling as doctrine hardens
+const ERA_MUL = [0.35, 1, 1.8, 2.3, 2.6, 2.8, 2.5, 2.1, 1.8, 1.5, 1.3];
 
 function evolveKind(rt: Rt, parent: Religion, reason: BreakReason, era: number): ReligionKind {
   const rng = rt.ctx.rng;
@@ -459,7 +460,7 @@ function applyKind(rt: Rt, r: Religion, newKind: ReligionKind, cultureId: Id, en
 
 type Mutation = { weight: number; apply: (d: Doctrines) => string | null };
 
-function doctrineMutations(r: Pick<Religion, 'kind'>, reason: BreakReason, rng: Rng): Mutation[] {
+function doctrineMutations(r: Pick<Religion, 'kind'>, reason: BreakReason, rng: Rng, era = 0): Mutation[] {
   const zeal = reason === 'heresy' ? 1.6 : reason === 'schism' ? 1 : 0.6;
   const order = reason === 'reformation' ? 1.8 : 1;
   return [
@@ -481,7 +482,8 @@ function doctrineMutations(r: Pick<Religion, 'kind'>, reason: BreakReason, rng: 
     { weight: 0.8 * order, apply: (d) => (d.headOfFaith === 'none' && d.clergy !== 'none' ? ((d.headOfFaith = 'spiritual'), 'Raises a high priest above the clergy') : null) },
     { weight: 1, apply: (d) => (d.marriage !== 'monogamy' ? ((d.marriage = 'monogamy'), 'Enjoins monogamy') : ((d.marriage = 'polygamy'), 'Permits plural marriage')) },
     { weight: 1.2, apply: (d) => (d.sacrifice === 'human' ? ((d.sacrifice = 'animal'), 'Abolishes human sacrifice') : d.sacrifice === 'animal' ? ((d.sacrifice = 'offerings'), 'Replaces blood with offerings of grain') : d.sacrifice === 'offerings' ? ((d.sacrifice = 'animal'), 'Demands animal sacrifice') : null) },
-    { weight: 0.6 * zeal, apply: (d) => (d.sacrifice !== 'human' && r.kind !== 'philosophy' ? ((d.sacrifice = 'human'), 'Revives human sacrifice') : null) },
+    // no sect of the machine ages brings back the sacrificial knife
+    { weight: era >= 6 ? 0 : 0.6 * zeal, apply: (d) => (d.sacrifice !== 'human' && r.kind !== 'philosophy' ? ((d.sacrifice = 'human'), 'Revives human sacrifice') : null) },
     { weight: 0.8, apply: (d) => (d.gender === 'any_clergy' ? ((d.gender = 'female_clergy'), 'Reserves the priesthood for women') : d.gender === 'female_clergy' ? ((d.gender = 'any_clergy'), 'Opens the priesthood to men and women alike') : ((d.gender = 'any_clergy'), 'Opens the priesthood to women')) },
     {
       weight: 0.8,
@@ -577,7 +579,7 @@ export function generateReligion(rt: Rt, opts: CreateReligionOpts & { reason?: B
 
     // doctrine changes
     const nDoc = rng.int(1, 2);
-    const muts = doctrineMutations(child, reason, rng);
+    const muts = doctrineMutations(child, reason, rng, culture?.era ?? 0);
     for (let i = 0; i < nDoc; i++) {
       for (let tries = 0; tries < 8; tries++) {
         const m = rng.weighted(muts, muts.map((x) => x.weight));

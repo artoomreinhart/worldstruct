@@ -23,6 +23,7 @@ import {
 import { goToFriendly, releaseSiege } from './move';
 import { recomputeScore } from './score';
 import { setAssaultHook, startAssault } from './tactical';
+import { agePower, realmAge, wallsAgainst } from './tech';
 
 export const SIEGE_MAX_RATE = 9;
 
@@ -131,12 +132,19 @@ export function siegeTick(m: Mil): void {
       s.siegedBy = lead.id;
     }
     let offense = 0;
-    for (const a of live) offense += a.soldiers * a.quality * (0.6 + a.morale / 250);
+    let attAge = 0;
+    for (const a of live) {
+      const age = realmAge(world, a.realmId);
+      attAge = Math.max(attAge, age);
+      offense += a.soldiers * a.quality * agePower(age) * (0.6 + a.morale / 250);
+    }
     const occ = state(world).occ[s.id];
-    const defense = s.garrison + 15 + s.manpower * 0.15 + (occ ? occ.garrison : 0);
+    const defAge = realmAge(world, s.occupiedBy ?? s.realmId);
+    const defense = (s.garrison + 15 + s.manpower * 0.15 + (occ ? occ.garrison : 0)) * agePower(defAge);
     const owner = world.realms.get(s.realmId);
     const fortMod = (owner ? num(m.ctx.api.culture.modifier(owner.cultureId, 'fortification')) : 0) + modSum(s.mods, 'fortification', t);
-    const fortFactor = 1 + 0.9 * s.fortLevel * Math.max(0.2, 1 + fortMod);
+    // walls raised against an older age's weapons crumble under a newer one's
+    const fortFactor = 1 + 0.9 * wallsAgainst(s.fortLevel, attAge, defAge) * Math.max(0.2, 1 + fortMod);
     const ratio = offense / defense;
     const rate = clamp(1.4 * (ratio - 0.8), 0, SIEGE_MAX_RATE) / fortFactor;
     const le = ax(lead);

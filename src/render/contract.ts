@@ -76,6 +76,7 @@ export type ModelKind =
   | 'corpse' // a fallen soldier lying flat (variants for shape)
   | 'regiment_banner' // small standard carried by a regiment; tint = realm colour
   | 'arrow' // a single arrow/javelin, pointing +X, tiny
+  | 'projectile' // later-age missile, pointing +X, tiny; variant = index into PROJECTILE_KINDS
   // ---- misc ----
   | 'flame' // small fire for burning tiles (render core animates scale)
   | 'banner' // capital/holy-site flag pole; tint = owner colour
@@ -89,6 +90,11 @@ export interface ModelSpec {
   level?: number;
   /** Shape variant; the library wraps it modulo variants(kind). */
   variant?: number;
+  /**
+   * Tech age 0..5 (core/constants TECH_AGE_NAMES). Ages 1..5 use the generators in models/eras/;
+   * a kind without an era generator keeps its classic look.
+   */
+  age?: number;
 }
 
 /**

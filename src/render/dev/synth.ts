@@ -77,7 +77,7 @@ export function buildSynth(opts: SynthOpts): Synth {
   }
   for (let i = 0; i < N; i++) {
     const e = Math.max(0, Math.min(1, h2[i]));
-    world.height[i] = Math.min(MAX_HEIGHT, Math.round(e * 31 * 1.0));
+    world.height[i] = Math.min(MAX_HEIGHT, Math.round(e * MAX_HEIGHT));
   }
   // lakes: flatten a disc and its rim
   const lakes: Array<[number, number]> = [];
@@ -85,7 +85,7 @@ export function buildSynth(opts: SynthOpts): Synth {
     const x = rng.int(8, W - 9);
     const y = rng.int(8, H - 9);
     const h = world.height[y * W + x];
-    if (h >= 11 && h <= 17 && lakes.every(([lx, ly]) => Math.hypot(lx - x, ly - y) > 25)) lakes.push([x, y]);
+    if (h >= SEA_LEVEL + 5 && h <= SEA_LEVEL + 14 && lakes.every(([lx, ly]) => Math.hypot(lx - x, ly - y) > 25)) lakes.push([x, y]);
   }
   const lakeTiles = new Set<number>();
   for (const [lx, ly] of lakes) {
@@ -146,7 +146,7 @@ export function buildSynth(opts: SynthOpts): Synth {
         case Biome.Savanna: fl = r < 0.18 ? 1 : 0; break;
         case Biome.Swamp: fl = r < 0.6 ? 2 : 1; break;
         case Biome.Tundra: fl = r < 0.15 ? 1 : 0; break;
-        case Biome.Mountain: fl = r < 0.12 && h < 24 ? 1 : 0; break;
+        case Biome.Mountain: fl = r < 0.12 && h < MOUNTAIN_LEVEL + 4 ? 1 : 0; break;
         case Biome.Desert: fl = r < 0.06 ? 1 : 0; break;
         case Biome.Beach: fl = r < 0.12 ? 1 : 0; break;
         case Biome.Steppe: fl = r < 0.1 ? 1 : 0; break;
@@ -193,7 +193,7 @@ export function buildSynth(opts: SynthOpts): Synth {
     const x = rng.int(4, W - 5);
     const y = rng.int(4, H - 5);
     const i = y * W + x;
-    if (world.height[i] >= 14 && world.biome[i] > Biome.Lake && dist[i] > 14 && dist[i] < 60 && sources.every((s) => Math.hypot((s % W) - x, ((s / W) | 0) - y) > 14)) sources.push(i);
+    if (world.height[i] >= SEA_LEVEL + 9 && world.biome[i] > Biome.Lake && dist[i] > 14 && dist[i] < 60 && sources.every((s) => Math.hypot((s % W) - x, ((s / W) | 0) - y) > 14)) sources.push(i);
   }
   for (const src of sources) {
     let cur = src;
@@ -257,7 +257,7 @@ export function buildSynth(opts: SynthOpts): Synth {
     const y = rng.int(10, H - 11);
     const i = y * W + x;
     const h = world.height[i];
-    if (!okBiome.has(world.biome[i]) || h < SEA_LEVEL + 1 || h > 15 || world.river[i]) continue;
+    if (!okBiome.has(world.biome[i]) || h < SEA_LEVEL + 1 || h > SEA_LEVEL + 11 || world.river[i]) continue;
     // want a roughly flat neighbourhood
     let flat = true;
     for (let dy = -3; dy <= 3 && flat; dy++) for (let dx = -3; dx <= 3; dx++) if (Math.abs(world.height[(y + dy) * W + x + dx] - h) > 2) { flat = false; break; }

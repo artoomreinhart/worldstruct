@@ -17,7 +17,7 @@ export function habitabilityAt(world: World, x: number, y: number): number {
   const b = world.biome[i];
   if (b <= Biome.Lake || b === Biome.Ice) return 0;
   const h = world.height[i];
-  if (b === Biome.Mountain && h >= MOUNTAIN_LEVEL + 3) return 0;
+  if (b === Biome.Mountain && h >= MOUNTAIN_LEVEL + 5) return 0;
   let v = (BASE[b] ?? 0.1) * (0.55 + (0.45 * world.fertility[i]) / 255);
   let river = world.river[i] > 0;
   let lake = false;
@@ -41,9 +41,9 @@ export function habitabilityAt(world: World, x: number, y: number): number {
   if (lake) v += 0.08;
   if (sea && b !== Biome.Beach) v += 0.05;
   if (world.resource[i] !== 0) v += 0.04;
-  if (maxDiff >= 3) v -= 0.2;
-  else if (maxDiff === 2) v -= 0.07;
-  if (h > SEA_LEVEL + 8) v *= 0.85;
+  if (maxDiff >= 5) v -= 0.2;
+  else if (maxDiff >= 3) v -= 0.07;
+  if (h > SEA_LEVEL + 12) v *= 0.85;
   return v < 0 ? 0 : v > 1 ? 1 : v;
 }
 

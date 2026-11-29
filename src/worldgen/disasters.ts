@@ -37,7 +37,12 @@ function findSite(ctx: Ctx, ok: (i: number) => boolean, nearRadius: number): { x
     const i = rng.int(0, w.width * w.height_ - 1);
     if (ok(i)) return { x: i % w.width, y: (i / w.width) | 0 };
   }
-  return null;
+  // rare terrain (great rivers, high peaks) can be missed by sampling: pick among all matching tiles
+  const all: number[] = [];
+  for (let i = 0; i < w.width * w.height_; i++) if (ok(i)) all.push(i);
+  if (!all.length) return null;
+  const i = all[rng.int(0, all.length - 1)];
+  return { x: i % w.width, y: (i / w.width) | 0 };
 }
 
 function report(ctx: Ctx, kind: string, x: number, y: number, radius: number, text: (where: string) => string, baseImportance: 2 | 3 = 2): void {
@@ -70,7 +75,7 @@ function volcano(ctx: Ctx): boolean {
       const i = y * W + x;
       if (w.biome[i] <= Biome.Lake) continue;
       const d = Math.hypot(dx, dy);
-      if (d <= 1.5) w.height[i] = Math.min(MAX_HEIGHT, w.height[i] + (d < 0.5 ? 2 : 1));
+      if (d <= 1.5) w.height[i] = Math.min(MAX_HEIGHT, w.height[i] + (d < 0.5 ? 5 : 3));
       if (d <= R) {
         w.biome[i] = Biome.Wasteland;
         w.flora[i] = 0;
@@ -107,7 +112,7 @@ function earthquake(ctx: Ctx): boolean {
       const i = y * W + x;
       if (w.biome[i] <= Biome.Lake) continue;
       if (ctx.rng.next() < 0.32 * (1 - d / R)) {
-        const delta = ctx.rng.chance(0.5) ? 1 : -1;
+        const delta = ctx.rng.chance(0.5) ? 2 : -2;
         const nh = w.height[i] + delta;
         if (nh >= SEA_LEVEL + 1 && nh <= MAX_HEIGHT && !(w.biome[i] === Biome.Mountain && delta < 0 && nh < MOUNTAIN_LEVEL)) w.height[i] = nh;
       }
@@ -173,7 +178,9 @@ function flood(ctx: Ctx): boolean {
   const w = ctx.world;
   const W = w.width;
   const H = w.height_;
-  const site = findSite(ctx, (i) => w.river[i] >= 2 && w.biome[i] > Biome.Lake, 14);
+  // a great river by preference; small worlds may only have streams
+  const site =
+    findSite(ctx, (i) => w.river[i] >= 2 && w.biome[i] > Biome.Lake, 14) ?? findSite(ctx, (i) => w.river[i] >= 1 && w.biome[i] > Biome.Lake, 14);
   if (!site) return false;
   // walk along connected river tiles
   const seen = new Set<number>();
@@ -214,7 +221,7 @@ function flood(ctx: Ctx): boolean {
         const j = ny * W + nx;
         const b = w.biome[j];
         if (b <= Biome.Lake) continue;
-        if (Math.abs(w.height[j] - w.height[c]) > 2) continue;
+        if (Math.abs(w.height[j] - w.height[c]) > 3) continue;
         w.moisture[j] = Math.min(255, w.moisture[j] + 12);
         const hi = FERT_RANGE[b]?.[1] ?? 255;
         w.fertility[j] = Math.min(hi, w.fertility[j] + 18); // silt

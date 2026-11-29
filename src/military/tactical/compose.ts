@@ -1,11 +1,13 @@
 // Turning armies (and garrisons) into regiments: composition from culture, names, stats.
 
+import { techAgeOfEra, UNIT_NAMES } from '../../core/constants';
 import type { Army, Battle, Culture, Id, Regiment, RegimentKind, Settlement } from '../../core/types';
 import { clamp, isAlive } from '../../core/util';
 import { adj, type Mil } from '../mil';
 import { frontageFor } from './field';
-import { KIND, KINDS, T } from './stats';
+import { KINDS, T } from './stats';
 import { rext, type BattleExt } from './types';
+import { unitStats } from './units';
 
 export type Comp = Record<RegimentKind, number>;
 
@@ -17,8 +19,63 @@ export const nth = (n: number): string => {
   return `${n}${['th', 'st', 'nd', 'rd'][n % 10] ?? 'th'}`;
 };
 
+/** Weights per later age, in the order infantry, spearmen, archers, skirmishers, cavalry, horse archers, guard. */
+const LATER_COMP: number[][] = [
+  [0.46, 0.12, 0.13, 0.1, 0.12, 0.03, 0.04], // Industrial
+  [0.38, 0.17, 0.13, 0.08, 0.15, 0.05, 0.04], // Modern
+  [0.36, 0.16, 0.13, 0.1, 0.14, 0.07, 0.04], // Information
+  [0.35, 0.16, 0.13, 0.1, 0.14, 0.07, 0.05], // Fusion
+  [0.34, 0.16, 0.13, 0.1, 0.14, 0.08, 0.05], // Stellar
+];
+
+/** From the Industrial age on, the army is a combined-arms force; culture only leans it. */
+function laterComposition(age: number, culture: Culture | undefined, rebel: boolean): Comp {
+  const c = emptyComp();
+  if (rebel) {
+    c.infantry = 0.62;
+    c.spearmen = 0.18;
+    c.skirmishers = 0.2;
+    return c;
+  }
+  const row = LATER_COMP[age - 1];
+  KINDS_BY_ROW.forEach((k, i) => (c[k] = row[i]));
+  const trad = new Set(culture?.traditions ?? []);
+  const ethos = culture?.ethos;
+  if (ethos === 'nomadic' || trad.has('horse_lords')) {
+    c.cavalry += 0.05;
+    c.horse_archers += 0.05;
+  }
+  if (ethos === 'warlike' || trad.has('warrior_code')) {
+    c.guard += 0.03;
+    c.cavalry += 0.02;
+  }
+  if (ethos === 'courtly') c.guard += 0.03;
+  if (ethos === 'scholarly') {
+    c.archers += 0.03;
+    c.skirmishers += 0.02;
+  }
+  if (ethos === 'mercantile') {
+    c.archers += 0.02;
+    c.horse_archers += 0.02;
+  }
+  if (ethos === 'seafaring') c.horse_archers += 0.03;
+  if (trad.has('forest_folk')) {
+    c.skirmishers += 0.07;
+    c.cavalry *= 0.6;
+  }
+  if (trad.has('mountain_holds') || ethos === 'stoic') c.spearmen += 0.05;
+  let rest = 0;
+  for (const k of KINDS) if (k !== 'infantry') rest += c[k];
+  c.infantry = Math.max(0.15, 1 - rest);
+  return norm(c);
+}
+
+const KINDS_BY_ROW: RegimentKind[] = ['infantry', 'spearmen', 'archers', 'skirmishers', 'cavalry', 'horse_archers', 'guard'];
+
 /** Unit-type weights an army fields, from its culture's era, ethos, traditions and innovations. */
 export function composition(culture: Culture | undefined, rebel: boolean): Comp {
+  const age = techAgeOfEra(culture?.era ?? 0);
+  if (age > 0) return laterComposition(age, culture, rebel);
   const c = emptyComp();
   const era = culture ? culture.era : 2;
   const inn = new Set(culture?.innovations ?? []);
@@ -152,8 +209,9 @@ function kindName(kind: RegimentKind, era: number, rebel: boolean): string {
   }
 }
 
-function newRegiment(m: Mil, army: Army | null, realmId: Id, side: 0 | 1, kind: RegimentKind, men: number, name: string): Regiment {
+function newRegiment(m: Mil, army: Army | null, realmId: Id, side: 0 | 1, kind: RegimentKind, men: number, name: string, age: number): Regiment {
   return {
+    age,
     id: m.ctx.newId(),
     armyId: army ? army.id : -1,
     realmId,
@@ -167,7 +225,7 @@ function newRegiment(m: Mil, army: Army | null, realmId: Id, side: 0 | 1, kind: 
     x: 0,
     y: 0,
     facing: 0,
-    frontage: frontageFor(kind, men),
+    frontage: frontageFor(kind, men, age),
     state: 'deploying',
     targetId: null,
     hasGeneral: false,
@@ -210,7 +268,8 @@ export function regimentsFromArmy(m: Mil, battle: Battle, be: BattleExt, army: A
   const counts = allocate(comp, n, m);
   const leader = army.leaderId !== null ? world.characters.get(army.leaderId) : undefined;
   const hasLeader = isAlive(leader);
-  const steppe = comp.cavalry + comp.horse_archers >= 0.38;
+  const age = techAgeOfEra(culture?.era ?? 0);
+  const steppe = age === 0 && comp.cavalry + comp.horse_archers >= 0.38;
   if (hasLeader && !steppe && counts.guard === 0 && n >= 2) {
     // the general needs a household guard: convert one line regiment
     const from: RegimentKind = counts.infantry > 0 ? 'infantry' : counts.spearmen > 0 ? 'spearmen' : (KINDS.find((k) => counts[k] > 0) ?? 'infantry');
@@ -221,7 +280,7 @@ export function regimentsFromArmy(m: Mil, battle: Battle, be: BattleExt, army: A
   const kinds: RegimentKind[] = [];
   for (const k of KINDS) for (let i = 0; i < counts[k]; i++) kinds.push(k);
   if (kinds.length === 0) kinds.push('infantry');
-  const raw = kinds.map((k) => KIND[k].size * ctx.rng.range(0.82, 1.18));
+  const raw = kinds.map((k) => unitStats(k, age).size * ctx.rng.range(0.82, 1.18));
   const tot = raw.reduce((a, b) => a + b, 0);
   const men = raw.map((r) => Math.max(1, Math.round((r / tot) * soldiers)));
   let diff = soldiers - men.reduce((a, b) => a + b, 0);
@@ -253,17 +312,19 @@ export function regimentsFromArmy(m: Mil, battle: Battle, be: BattleExt, army: A
     const kind = kinds[i];
     seen[kind] = (seen[kind] ?? 0) + 1;
     let name: string;
-    if (i === generalIdx && kind === 'guard' && hasLeader) name = `Household Guard of ${leaderName(m, leader!.id)}`;
+    if (i === generalIdx && kind === 'guard' && hasLeader) name = `${age > 0 ? UNIT_NAMES.guard[age] : 'Household Guard'} of ${leaderName(m, leader!.id)}`;
     else {
-      const label = kind === 'guard' ? `${adjective} Guard` : `${adjective} ${kindName(kind, era, army.isRebel)}`;
+      const unit = age > 0 ? UNIT_NAMES[kind][age] : kind === 'guard' ? 'Guard' : kindName(kind, era, army.isRebel);
+      const label = `${adjective} ${unit}`;
       name = perKind[kind] > 1 ? `${nth(seen[kind])} ${label}` : label;
     }
-    const r = newRegiment(m, army, army.realmId, side, kind, men[i], name);
-    r.morale = clamp(baseMorale * KIND[kind].morale + bonus + ctx.rng.range(-6, 6), 25, 100);
+    const r = newRegiment(m, army, army.realmId, side, kind, men[i], name, age);
+    const stats = unitStats(kind, age);
+    r.morale = clamp(baseMorale * stats.morale + bonus + ctx.rng.range(-6, 6), 25, 100);
     r.hasGeneral = i === generalIdx;
     const e = rext(be, r);
     e.role = roleFor(kind);
-    e.ammo = KIND[kind].ammo;
+    e.ammo = stats.ammo;
     e.q = clamp(army.quality * (kind === 'guard' ? 1.1 : 1) * ctx.rng.range(0.95, 1.05), 0.4, 3);
     e.f0 = r.frontage;
     out.push(r);
@@ -281,23 +342,26 @@ export function regimentsFromGarrison(m: Mil, battle: Battle, be: BattleExt, s: 
   const realm = m.world.realms.get(realmId);
   const culture = realm ? m.world.cultures.get(realm.cultureId) : undefined;
   const era = culture?.era ?? 2;
+  const age = techAgeOfEra(culture?.era ?? 0);
   const adjective = adj(realm?.name ?? s.name);
   const out: Regiment[] = [];
   const seen: Record<string, number> = {};
   let left = men;
   for (let i = 0; i < n; i++) {
-    const kind: RegimentKind = i < nArchers && era >= 1 ? 'archers' : i < nArchers ? 'skirmishers' : 'spearmen';
+    // later garrisons man the works with riflemen and anti-armour crews, with guns behind them
+    const wallKind: RegimentKind = age > 0 && (i - nArchers) % 2 === 0 ? 'infantry' : 'spearmen';
+    const kind: RegimentKind = i < nArchers && era >= 1 ? 'archers' : i < nArchers ? 'skirmishers' : wallKind;
     const share = i === n - 1 ? left : Math.min(left - (n - 1 - i), Math.round(men / n * ctx.rng.range(0.85, 1.15)));
     const cnt = Math.max(1, share);
     left -= cnt;
     seen[kind] = (seen[kind] ?? 0) + 1;
-    const label = kind === 'spearmen' ? 'Garrison' : kind === 'archers' ? 'Wall Archers' : 'Slingers';
+    const label = age > 0 ? UNIT_NAMES[kind][age] : kind === 'spearmen' ? 'Garrison' : kind === 'archers' ? 'Wall Archers' : 'Slingers';
     const name = `${nth(seen[kind])} ${adjective} ${label} of ${s.name}`;
-    const r = newRegiment(m, null, realmId, side, kind, cnt, name);
+    const r = newRegiment(m, null, realmId, side, kind, cnt, name, age);
     r.morale = clamp(78 + fort * 4, 30, 100);
     const e = rext(be, r);
-    e.role = kind === 'spearmen' ? 'front' : 'missile';
-    e.ammo = KIND[kind].ammo + 4;
+    e.role = kind === 'spearmen' || kind === 'infantry' ? 'front' : 'missile';
+    e.ammo = unitStats(kind, age).ammo + 4;
     e.q = clamp(quality, 0.5, 2.4);
     e.wall = true;
     e.f0 = r.frontage;

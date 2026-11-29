@@ -40,7 +40,9 @@ export function chooseCentre(w: World, mx: number, my: number, radius: number): 
   return best;
 }
 
-export const radiusFor = (men: number): number => clamp(3.4 + Math.sqrt(men) / 11, 5, 8);
+/** Longer-ranged ages fight over wider ground (index = tech age). */
+export const FIELD_SCALE = [1, 1.15, 1.22, 1.28, 1.32, 1.36];
+export const radiusFor = (men: number, age = 0): number => clamp(3.4 + Math.sqrt(men) / 11, 5, 8) * (FIELD_SCALE[age] ?? 1);
 
 interface Layout {
   /** Front-line centre point and the direction toward the rear of this line. */
@@ -172,7 +174,7 @@ function relax(w: World, b: Battle, regs: Regiment[], be: BattleExt): void {
 /** Normalised overlap measure of two regiment footprints (< 1 = overlapping). */
 export function overlapNorm(a: Regiment, c: Regiment): number {
   if (Math.abs(c.x - a.x) > 3.2 || Math.abs(c.y - a.y) > 3.2) return 9;
-  const ex = (depthFor(a.kind, a.men) + depthFor(c.kind, c.men)) / 2 + 0.1;
+  const ex = (depthFor(a.kind, a.men, a.age) + depthFor(c.kind, c.men, c.age)) / 2 + 0.1;
   const ey = (a.frontage + c.frontage) / 2 + 0.08;
   const dx = c.x - a.x;
   const dy = c.y - a.y;
@@ -207,7 +209,7 @@ export function deployField(w: World, b: Battle, be: BattleExt, sides: [Regiment
       by: ay * sign,
       facing: s === 0 ? be.axis : be.axis + Math.PI,
     };
-    for (const r of sides[s]) r.frontage = frontageFor(r.kind, r.men);
+    for (const r of sides[s]) r.frontage = frontageFor(r.kind, r.men, r.age);
     layoutSide(be, sides[s], L, b.radius);
   }
   const all = [...sides[0], ...sides[1]];
@@ -238,7 +240,7 @@ export function deployAssault(w: World, b: Battle, be: BattleExt, att: Regiment[
     by: ay,
     facing: approach + Math.PI,
   };
-  for (const r of att) r.frontage = frontageFor(r.kind, r.men);
+  for (const r of att) r.frontage = frontageFor(r.kind, r.men, r.age);
   layoutSide(be, att, L, b.radius * 0.9);
   // defenders: spears on the attacker-facing arc, archers just behind the wall line
   const spears = def.filter((r) => rext(be, r).role === 'front');

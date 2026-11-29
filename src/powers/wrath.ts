@@ -76,7 +76,7 @@ function meteor(env: Env, use: PowerUse) {
     const h = world.height[i];
     if (d <= r) {
       const t = 1 - d / r;
-      edit.set(i, h - (Math.round(5 * Math.pow(t, 1.2)) + (d <= 1 ? 1 : 0)));
+      edit.set(i, h - (Math.round(10 * Math.pow(t, 1.2)) + (d <= 1 ? 2 : 0)));
     } else {
       edit.set(i, h + Math.max(1, Math.round(2 * (1 - (d - r) / 2.5))));
     }
@@ -141,7 +141,7 @@ function earthquake(env: Env, use: PowerUse) {
   effect(env, 'earthquake', use.x, use.y, r);
   const edit = new HeightEdit(env);
   forEachInRadius(world, use.x, use.y, r, (_x, _y, i) => {
-    if (rng.chance(0.5)) edit.set(i, world.height[i] + (rng.chance(0.5) ? 1 : -1));
+    if (rng.chance(0.5)) edit.set(i, world.height[i] + (rng.chance(0.5) ? 2 : -2));
   });
   edit.commit();
   api.society.damageArea(use.x, use.y, r, 0.3, 'earthquake');
@@ -168,13 +168,13 @@ function volcano(env: Env, use: PowerUse) {
   if (!inBounds(world, use.x, use.y)) return fail('Out of bounds');
   const r = use.radius;
   const h0 = world.height[use.y * world.width + use.x];
-  const peak = Math.min(MAX_HEIGHT, h0 + 18);
+  const peak = Math.min(MAX_HEIGHT, h0 + 38);
   effect(env, 'eruption', use.x, use.y, r * 2);
   const edit = new HeightEdit(env);
   forEachInRadius(world, use.x, use.y, r, (_x, _y, i, d) => {
     const t = 1 - d / (r + 0.5);
     let nh = world.height[i] + (peak - world.height[i]) * t;
-    if (d < 1.5) nh = peak - 3;
+    if (d < 1.5) nh = peak - 5;
     edit.set(i, Math.max(world.height[i], nh));
   });
   edit.commit();

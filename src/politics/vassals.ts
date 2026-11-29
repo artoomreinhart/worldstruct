@@ -11,6 +11,7 @@ import {
   domFaith,
   hostility,
   liveRealms,
+  modernityOf,
   num,
   personalityOf,
   realmOf,
@@ -39,7 +40,9 @@ export function demesneLimit(p: PCtx, r: Realm): number {
   const ruler = charOf(p, r.rulerId);
   const era = p.world.cultures.get(r.cultureId)?.era ?? 0;
   const stew = ruler ? ruler.skills.stewardship : 0;
-  return Math.min(8, 3 + Math.floor(stew / 8) + Math.floor(r.centralization / 2) + (era >= 3 ? 1 : 0));
+  // modern civil services let a crown run more of its land directly
+  const bureaucracy = Math.ceil(Math.max(0, era - 5) / 2);
+  return Math.min(8, 3 + Math.floor(stew / 8) + Math.floor(r.centralization / 2) + (era >= 3 ? 1 : 0)) + bureaucracy;
 }
 
 function pickGrantee(p: PCtx, r: Realm): Character | undefined {
@@ -431,7 +434,9 @@ export function triggerRevolt(p: PCtx, settlementId: Id, kind: string): Realm | 
   }
   const weak =
     clamp((55 - owner.stability) / 40, 0, 1) + (owner.warIds.length > 0 ? 0.3 : 0) + ((owner.ext.regencyUntil ?? 0) > world.tick ? 0.2 : 0);
-  const soldiers = clamp(Math.round(Math.max(num(s.manpower) * 0.8, men) * (1 + weak * 0.8)), 30, 900);
+  // risings grow with the populous cities of the later ages
+  const most = 900 * (1 + 0.6 * modernityOf(p, owner.cultureId));
+  const soldiers = clamp(Math.round(Math.max(num(s.manpower) * 0.8, men) * (1 + weak * 0.8)), 30, most);
   const army = ctx.api.military.spawnArmy({
     realmId: rebels.id,
     x: s.x,

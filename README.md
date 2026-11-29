@@ -20,8 +20,17 @@ npm run dev      # then open the printed URL
   history report (useful for balance work)
 
 URL parameters: `?seed=42&size=small|medium|large&ff=150` (`ff` fast-forwards that many years before
-the first frame). Add `&ffbattle=400` to keep simulating until a battle of at least that many soldiers
+the first frame). Map sizes are small 192×128, medium 288×192 (the default) and large 384×256.
+`&look=peak` opens looking at the highest mountain and `&look=city` at the largest city. Add `&ffbattle=400` to keep simulating until a battle of at least that many soldiers
 reaches the clash, then open the game looking at it.
+
+## Ages
+
+Cultures advance through eleven eras, from the Stone Age through the Renaissance to the Industrial,
+Modern, Information, Fusion and Stellar ages. Buildings, vehicles, troops, weapons and battle tactics
+change from the Industrial Age on. A natural game reaches the Stellar Age around year 850–950. To start
+later, choose **Starting age** in the New World menu or add `?era=0..10` to the URL. The **Divine
+Inspiration** god power pushes a people into their next era.
 
 ## Battles
 

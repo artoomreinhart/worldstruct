@@ -533,7 +533,7 @@ export function maybeEvolve(rt: Rt, r: Religion): boolean {
       era = world.cultures.get(+k)?.era ?? 0;
     }
   }
-  if (era < 1 || !ctx.rng.chance(0.04 * era)) return false;
+  if (era < 1 || !ctx.rng.chance(0.04 * Math.min(era, 5))) return false;
   const seen = kindsSeen(rt);
   const res = evolveInPlace(rt, r, era);
   if (!res) return false;

@@ -2,6 +2,7 @@
 
 import { clamp, years } from '../core/util';
 import type { Id, Settlement } from '../core/types';
+import { plagueEra } from './eras';
 import { applyPopLoss } from './lifecycle';
 import type { Soc } from './state';
 
@@ -60,7 +61,7 @@ export function startPlague(S: Soc, id: Id, virulence: number): void {
 }
 
 /** Per-settlement monthly plague processing (call once a month). May destroy the settlement. */
-export function plagueMonthly(S: Soc, s: Settlement, healthMod: number): void {
+export function plagueMonthly(S: Soc, s: Settlement, healthMod: number, era = 0): void {
   const { world: w, ctx } = S;
   const { rng } = ctx;
   const p = s.plague;
@@ -68,7 +69,7 @@ export function plagueMonthly(S: Soc, s: Settlement, healthMod: number): void {
     // natural outbreaks in dense places
     if (s.pop >= 700 && !isImmune(s, w.tick)) {
       const chance =
-        0.00011 * Math.pow(s.pop / 1000, 0.7) * (1 + s.tradeLinks.length * 0.25) * (1 + s.devastation / 50) * clamp(1 - healthMod, 0.3, 1.7);
+        plagueEra(era) * 0.00011 * Math.pow(s.pop / 1000, 0.7) * (1 + s.tradeLinks.length * 0.25) * (1 + s.devastation / 50) * clamp(1 - healthMod, 0.3, 1.7);
       if (rng.chance(chance)) {
         const contagion = pickContagion(S);
         const name = `${rng.pick(PLAGUE_A)} ${rng.pick(PLAGUE_B)}`;
@@ -85,7 +86,8 @@ export function plagueMonthly(S: Soc, s: Settlement, healthMod: number): void {
     return;
   }
   // mortality
-  const mult = clamp(1 - healthMod, 0.4, 1.6) * (1 + 0.1 * s.tier);
+  // later medicine saves many of the sick even when a plague does break out
+  const mult = clamp(1 - healthMod, 0.4, 1.6) * (1 + 0.1 * s.tier) * (0.4 + 0.6 * plagueEra(era));
   const deaths = Math.min(s.pop * 0.05, s.pop * p.severity * 0.025 * mult);
   const rounded = Math.floor(deaths) + (rng.chance(deaths - Math.floor(deaths)) ? 1 : 0);
   // spread (local strains die out quickly, epidemics and pandemics travel far)

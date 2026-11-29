@@ -1,6 +1,7 @@
 // Pure helpers about tactical battles shared by the shell (tray, watch mode) and the panels (inspector).
 // Everything here null-checks: battles are deleted a few days after they end.
 
+import { UNIT_NAMES } from '../core/constants';
 import type { Battle, BattlePhase, Id, Regiment, RegimentKind, RegimentState, World } from '../core/types';
 
 export const KIND_ORDER: RegimentKind[] = ['guard', 'spearmen', 'infantry', 'archers', 'skirmishers', 'cavalry', 'horse_archers'];
@@ -13,6 +14,9 @@ export const KIND_NAME: Record<RegimentKind, string> = {
   horse_archers: 'Horse archers',
   guard: 'Household guard',
 };
+/** Role name for a regiment, using what that role fields in the regiment's tech age. */
+export const regimentKindName = (r: Pick<Regiment, 'kind' | 'age'>): string =>
+  r.age ? (UNIT_NAMES[r.kind][r.age] ?? KIND_NAME[r.kind]) : (KIND_NAME[r.kind] ?? r.kind);
 export const STATE_LABEL: Record<RegimentState, string> = {
   deploying: 'forming',
   advancing: 'marching',
@@ -81,7 +85,7 @@ export function phaseCaption(b: Battle, winnerName?: string): string {
     case 'deploy':
       return 'The armies deploy';
     case 'skirmish':
-      return 'Skirmishers and archers exchange volleys';
+      return 'The opening exchange of missile fire';
     case 'clash':
       return 'The lines clash';
     case 'rout':

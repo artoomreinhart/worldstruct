@@ -6,6 +6,8 @@ import type { ModelKind } from '../contract';
 import type { VoxelBuilder } from './builder';
 import type { Gen } from './kit';
 
+export const CORPSE_VARIANTS = 5;
+
 const SKIN = 0xe0b48c, SKIN2 = 0xb98560, STEEL = 0x9aa2ac, STEEL_D = 0x6c7480, HELM = 0xc4cad4;
 const WOOD = 0x7a5230, WOOD_D = 0x5a3d26, LEATHER = 0x8a6a42, DARK = 0x3a3030, GOLD = 0xe0b848;
 
@@ -119,7 +121,7 @@ const guard: Gen = (b, a) => {
 };
 
 /** Horse body; (lift) raises it on longer legs. pose 1 = gallop stride. */
-function horse(b: VoxelBuilder, p: number, o: { coat?: number; lift?: number; cloth?: boolean } = {}): void {
+export function horse(b: VoxelBuilder, p: number, o: { coat?: number; lift?: number; cloth?: boolean } = {}): void {
   const coat = o.coat ?? 0x7a4a2a, lift = o.lift ?? 0;
   const mane = 0x2a1a12;
   const fz = p === 1 ? 1 : 0, rz = p === 1 ? -1 : 0;
@@ -254,5 +256,8 @@ export const BATTLE_GENS: Partial<Record<ModelKind, Gen>> = {
 
 export const BATTLE_VARIANTS: Partial<Record<ModelKind, number>> = {
   soldier_infantry: 3, soldier_spear: 3, soldier_archer: 3, soldier_skirmisher: 3, soldier_cavalry: 3,
-  soldier_horse_archer: 3, soldier_guard: 3, soldier_general: 3, corpse: 3,
+  soldier_horse_archer: 3, soldier_guard: 3, soldier_general: 3,
+  // 0/1 fallen men, 2 fallen horse or heavy vehicle, 3 light vehicle or aircraft, 4 gun battery or walker.
+  // The classic age only has 0..2 (3 and 4 repeat the fallen horse).
+  corpse: CORPSE_VARIANTS,
 };
