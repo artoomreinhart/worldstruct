@@ -292,6 +292,31 @@ describe('wrath', () => {
     expect(w.chronicle.length).toBe(1);
   });
 
+  it('nuke levels what is under it, poisons the land and leaves fallout', () => {
+    const { game, calls, use } = setup();
+    const w = game.world;
+    const i = 20 * w.width + 20;
+    const before = w.height[i];
+    const effects: string[] = [];
+    game.ctx.events.on('effect', (e) => effects.push(e.kind));
+    expect(use('nuke', { x: 20, y: 20, radius: 6 }).ok).toBe(true);
+    expect(effects).toContain('nuke');
+    expect(w.height[i]).toBeLessThan(before);
+    expect(w.biome[i]).toBe(Biome.Wasteland);
+    expect(calls.damageArea.some((c) => c[3] === 1 && c[4] === 'nuke')).toBe(true);
+    // the town at ground zero loses most of its people, the one four tiles away fewer
+    const loss = (id: number) => calls.applyPopLoss.find((c) => c[0] === id)?.[1] ?? 0;
+    expect(loss(1)).toBeGreaterThanOrEqual(450);
+    expect(loss(2)).toBeGreaterThan(0);
+    expect(loss(2)).toBeLessThan(loss(1));
+    expect(loss(3)).toBe(0);
+    expect(w.settlements.get(2)!.mods.some((m) => m.id === 'fallout')).toBe(true);
+    expect(w.settlements.get(3)!.mods.length).toBe(0);
+    expect(w.chronicle.at(-1)!.importance).toBe(3);
+    expect(w.chronicle.at(-1)!.text).toContain('Town1');
+    expect(use('nuke', { x: -5, y: 3 }).ok).toBe(false);
+  });
+
   it('smite kills the ruler with cause divine', () => {
     const { calls, use } = setup();
     expect(use('smite').ok).toBe(true);

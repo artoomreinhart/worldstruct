@@ -803,6 +803,7 @@ export type EffectKind =
   | 'rain'
   | 'earthquake'
   | 'eruption'
+  | 'nuke'
   | 'flood'
   | 'tornado'
   | 'battle'

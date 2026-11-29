@@ -211,6 +211,85 @@ function volcano(env: Env, use: PowerUse) {
   return ok();
 }
 
+function nuke(env: Env, use: PowerUse) {
+  const { world, api, rng } = env;
+  if (!inBounds(world, use.x, use.y)) return fail('Out of bounds');
+  const r = use.radius;
+  const cx = use.x;
+  const cy = use.y;
+  effect(env, 'nuke', cx, cy, r);
+
+  // who is under it (noted first: the blast may wipe settlements off the map)
+  const hit = settlementsNear(env, cx, cy, r * 2).map((s) => ({ id: s.id, d: Math.hypot(s.x - cx, s.y - cy), tier: s.tier }));
+  const target = nearestOf(settlementsNear(env, cx, cy, r), cx, cy);
+  const targetName = target?.name;
+  const targetId = target?.id;
+  favorOfSettlements(env, settlementsNear(env, cx, cy, r * 2), -30);
+
+  // a shallow crater with a low rim
+  const core = r * 0.45;
+  const edit = new HeightEdit(env);
+  forEachInRadius(world, cx, cy, core + 1.5, (_x, _y, i, d) => {
+    const h = world.height[i];
+    edit.set(i, d <= core ? h - Math.max(1, Math.round(5 * (1 - d / core))) : h + 1);
+  });
+  edit.commit();
+  // glassed ground inside, firestorm around it (after reclassify so worldgen cannot overwrite it)
+  forEachInRadius(world, cx, cy, r * 1.5, (x, y, i, d) => {
+    if (isWater(world, i)) return;
+    if (d <= r * 0.8) {
+      world.biome[i] = Biome.Wasteland;
+      world.flora[i] = 0;
+      world.fertility[i] = Math.min(world.fertility[i], 5);
+      world.moisture[i] = Math.min(world.moisture[i], 120); // poisoned: stays barren for a long while
+    } else {
+      world.fertility[i] = Math.round(world.fertility[i] * 0.6);
+      if (rng.chance(0.45)) world.fire[i] = rng.int(120, 230);
+    }
+    edit.touchTile(x, y);
+  });
+  edit.dirty();
+
+  // blast: total at ground zero, falling off outwards
+  api.society.damageArea(cx, cy, r * 0.6, 1, 'nuke');
+  api.society.damageArea(cx, cy, r, 0.85, 'nuke');
+  api.society.damageArea(cx, cy, r * 1.6, 0.4, 'nuke');
+  for (const h of hit) {
+    const s = world.settlements.get(h.id);
+    const frac = clamp(0.95 - (0.7 * h.d) / r, 0, 0.9);
+    if (s && frac > 0.05) api.society.applyPopLoss(s.id, Math.ceil(s.pop * frac), 'nuke');
+  }
+  for (const a of armiesNear(env, cx, cy, r * 1.5)) {
+    api.military.damageArmy(a.id, Math.max(1, Math.ceil(a.soldiers * clamp(1.15 - a.d / r, 0.15, 1))), 'nuke');
+  }
+  // courts sitting at ground zero rarely survive
+  for (const realm of world.realms.values()) {
+    if (realm.destroyedTick !== null || realm.rulerId === null) continue;
+    const cap = hit.find((h) => h.id === realm.capitalId);
+    if (cap && cap.d <= r * 0.5 && rng.chance(0.7)) api.characters.kill(realm.rulerId, 'divine');
+  }
+  // fallout over the survivors
+  const until = world.tick + years(12);
+  for (const h of hit) {
+    const s = world.settlements.get(h.id);
+    if (s) addMod(s.mods, { id: 'fallout', label: 'Fallout', untilTick: until, effects: { popGrowth: -0.35, foodYield: -0.3, unrest: 6 } });
+  }
+
+  const survived = targetId !== undefined && world.settlements.has(targetId);
+  env.ctx.chronicle({
+    category: 'disaster',
+    importance: targetName || hit.some((h) => h.tier >= 2) ? 3 : 2,
+    text: targetName
+      ? `A second sun blooms over ${targetName}; ${survived ? 'the city burns beneath a pillar of ash' : 'nothing of it remains'}.`
+      : 'A second sun blooms over the wilds, and a pillar of ash climbs to the heavens.',
+    x: cx,
+    y: cy,
+    refs: survived ? [{ type: 'settlement', id: targetId }] : undefined,
+  });
+  disaster(env, 'nuke', cx, cy, r * 1.5);
+  return ok();
+}
+
 function flood(env: Env, use: PowerUse) {
   const { world, api, rng } = env;
   if (!inBounds(world, use.x, use.y)) return fail('Out of bounds');
@@ -346,6 +425,7 @@ export const wrathPowers: Impl[] = [
   { def: def('meteor', 'Meteor', 'wrath', '☄️', 'A star falls: crater, flames, ruin.', 250, 'point', 4, 2, 8), karma: 'wrath', run: meteor },
   { def: def('earthquake', 'Earthquake', 'wrath', '🌋', 'Shake the ground and topple buildings across a wide area.', 180, 'point', 10, 6, 18), karma: 'wrath', run: earthquake },
   { def: def('volcano', 'Volcano', 'wrath', '🗻', 'Raise a smouldering volcano from the earth.', 450, 'point', 5, 3, 8), karma: 'wrath', run: volcano },
+  { def: def('nuke', 'Nuke', 'wrath', '☢️', 'Unmake a region in atomic fire: cities levelled, armies vaporised and the land poisoned for years.', 700, 'point', 6, 4, 10), karma: 'wrath', run: nuke },
   { def: def('flood', 'Flood', 'wrath', '🌊', 'Rivers and seas burst their banks and sweep away what stands near them.', 140, 'point', 10, 5, 16), karma: 'wrath', run: flood },
   { def: def('plague', 'Plague', 'wrath', '☠️', 'Sicken a settlement with an epidemic that may spread.', 100, 'entity'), karma: 'wrath', run: plague },
   { def: def('tornado', 'Tornado', 'wrath', '🌪️', 'Unleash a whirlwind that tears along a random track.', 90, 'point', 3, 2, 5), karma: 'wrath', run: tornado },

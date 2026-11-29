@@ -510,6 +510,111 @@ const eruption: FxDef = {
   },
 };
 
+/** White-hot through fire to ash; u = 0 hottest .. 1 coldest. */
+const NUKE_RAMP = [0xffffff, 0xfff0a0, 0xffb030, 0xe8601c, 0xa8401c];
+const NUKE_ASH = [0x8a868c, 0x6e6a70, 0x58545c, 0x9a969c];
+/** Colour of one cube of the cloud: glowing while hot, settling into its own shade of ash. */
+function nukeHex(heat: number, shade: number): number {
+  const ash = NUKE_ASH[shade & 3];
+  const h = clamp01(heat);
+  return h >= 1 ? ash : lerpHex(ramp(NUKE_RAMP, h), ash, h * h * h);
+}
+function ramp(stops: number[], u: number): number {
+  const p = clamp01(u) * (stops.length - 1);
+  const i = Math.min(stops.length - 2, Math.floor(p));
+  return lerpHex(stops[i], stops[i + 1], p - i);
+}
+
+/** Blinding flash, a ground shock front, then a fireball that climbs on a stem and cools into a mushroom cloud. */
+const nuke: FxDef = {
+  dur: 9.5, radius: 6,
+  step(fx, dt, c) {
+    const S = Math.max(0.75, Math.min(1.6, fx.r / 6)); // size of the cloud
+    const x = fx.x, z = fx.z, gy = fx.gy + 0.05;
+    const t = fx.t;
+    const fade = clamp01((fx.dur - t) / 2.4);
+    if (!fx.st.init) {
+      fx.st.init = true;
+      c.shake(0.6);
+      for (let i = 0; i < 44; i++) {
+        const a = rnd() * TAU, sp = rr(1.5, 6) * S;
+        c.P.add({ x, y: gy + 0.1, z, vx: Math.cos(a) * sp, vy: rr(2.5, 7), vz: Math.sin(a) * sp, life: rr(1.0, 1.8), s0: rr(0.06, 0.12), s1: 0.03, c0: pick([0xffffff, 0xffe070, 0xffa030, 0x3a3030, 0x8a8c92]), g: 10, flr: gy, bounce: 0.3, drag: 0.15 });
+      }
+      for (let i = 0; i < 26; i++) sparkP(c, x, gy + 0.3, z, 6 * S, [0xffffff, 0xffe070, 0xff9a24], 0.9, 7);
+    }
+    if (t < 0.35) c.flash(1);
+    c.rumble(0.13 * clamp01(1 - t / 3.5));
+
+    // ground shock front with a dust surge rolling out behind it
+    const reach = fx.r * 1.6;
+    if (t < 1.7) {
+      const u = easeOut(t / 1.7);
+      const rad = reach * u;
+      ring(c, x, gy, z, rad, 0.16, lerpHex(0xffffff, 0xb8b0a0, clamp01(t / 0.8)), { hgt: 0.32 * (1 - u * 0.7), n: Math.min(110, Math.max(12, Math.round((TAU * rad) / 0.3))) });
+      ring(c, x, gy, z, rad * 0.84, 0.12, 0xd8c8a4, { hgt: 0.12 });
+      for (let n = rate(fx, 'dust', 90, dt); n > 0; n--) {
+        const a = rnd() * TAU, d = rad * rr(0.75, 1);
+        const px = x + Math.cos(a) * d, pz = z + Math.sin(a) * d;
+        c.P.add({ x: px, y: c.groundAt(px, pz) + 0.05, z: pz, vx: Math.cos(a) * 0.8, vy: rr(0.2, 0.7), vz: Math.sin(a) * 0.8, life: rr(0.8, 1.5), s0: 0.08, s1: 0.32, mode: 1, c0: pick([0xcdbb94, 0xb8a47c, 0x9a8a6c]), c1: 0x6a6258, drag: 1 });
+      }
+    }
+
+    // the fireball: swells, then climbs and cools from white heat to ash
+    const rise = easeOut(clamp01(t / 4.2));
+    const cy = gy + 0.5 * S + 4.4 * S * rise;
+    const capR = (0.7 + 0.9 * easeOut(clamp01(t / 3))) * S * easeOut(clamp01(t / 0.6));
+    const cool = clamp01((t - 0.5) / 6.5);
+    const step = 0.36 * S;
+    const cube = step * (0.3 + 0.7 * fade);
+    const PROFILE = [0.5, 0.86, 1, 0.9, 0.55];
+    for (let j = 0; j < PROFILE.length; j++) {
+      const ly = cy + (j - 1.6) * 0.3 * S;
+      const lr = capR * PROFILE[j];
+      for (let rad = 0, k = 0; rad <= lr; rad += step, k++) {
+        // the middle layers are hollow: only what can be seen is drawn
+        if (j > 0 && j < PROFILE.length - 1 && rad < lr - 0.8 * S) continue;
+        const n = k === 0 ? 1 : Math.round((TAU * rad) / step);
+        for (let i = 0; i < n; i++) {
+          const a = (i / n) * TAU + j * 0.7 + t * 0.25 * (k & 1 ? 1 : -1);
+          const h = ((i * 7 + j * 13 + k * 29) % 11) / 11;
+          // the core and underside stay hot longest; the rim rolls over into ash first
+          const heat = cool * 1.1 + (rad / Math.max(0.01, capR)) * 0.3 + (j - 1) * 0.07 + (h - 0.5) * 0.3;
+          c.P.draw(x + Math.cos(a) * rad, ly + Math.sin(t * 3 + h * TAU) * 0.03, z + Math.sin(a) * rad, cube, cube, cube, nukeHex(heat, i + j * 3 + k));
+        }
+      }
+    }
+
+    // the stem, flared at its foot and under the cap
+    const top = cy - 0.5 * S;
+    const sw = 0.26 * S * (0.4 + 0.6 * fade);
+    for (let y = gy + 0.1, k = 0; y < top; y += 0.26 * S, k++) {
+      const f = (y - gy) / Math.max(0.1, top - gy);
+      const w = sw * (1.5 - 0.6 * Math.sin(f * Math.PI));
+      const wob = Math.sin(t * 2 + k * 0.9) * 0.05 * S;
+      c.P.draw(x + wob, y, z - wob, w, 0.3 * S, w, nukeHex(cool * 1.1 + 0.3 + (k % 3) * 0.08 - f * 0.15, k));
+    }
+    // condensation collar
+    if (t > 1.2 && t < 5.5) ring(c, x, gy + (top - gy) * 0.55, z, capR * 0.72, 0.13 * S, 0xe8e8f0, { hgt: 0.1 * S });
+
+    // firestorm at the foot, and smoke feeding the stem
+    if (t > 0.3 && t < 7) {
+      for (let n = rate(fx, 'fire', 16 * fx.r * fade, dt); n > 0; n--) {
+        const a = rnd() * TAU, d = Math.sqrt(rnd()) * fx.r * 0.8;
+        const px = x + Math.cos(a) * d, pz = z + Math.sin(a) * d;
+        flameP(c, px, c.groundAt(px, pz), pz, 1.2, 1.1, 0.05);
+      }
+      for (let n = rate(fx, 'smoke', 14, dt); n > 0; n--) smokeP(c, x + rr(-0.4, 0.4) * S, gy + 0.3, z + rr(-0.4, 0.4) * S, 1.6 * S, { vy: 1.6, life: 2.6, s1: 0.5, col0: 0x8a5a3a, col1: 0x3a3a40 });
+    }
+    // as it cools the cap sheds drifting ash
+    if (t > 3) {
+      for (let n = rate(fx, 'ash', 26, dt); n > 0; n--) {
+        const a = rnd() * TAU, d = Math.sqrt(rnd()) * capR;
+        c.P.add({ x: x + Math.cos(a) * d, y: cy + rr(-0.4, 0.4) * S, z: z + Math.sin(a) * d, vx: Math.cos(a) * 0.25, vy: rr(-0.1, 0.3), vz: Math.sin(a) * 0.25, life: rr(2, 3.2), s0: 0.14 * S, s1: 0.5 * S, mode: 1, c0: pick(NUKE_ASH), c1: 0x8a8a92, drag: 0.3 });
+      }
+    }
+  },
+};
+
 const flood: FxDef = {
   dur: 4.2, radius: 3.0,
   step(fx, dt, c) {
@@ -721,5 +826,5 @@ const terraform: FxDef = {
 };
 
 export const FX_DEFS: Record<EffectKind, FxDef> = {
-  meteor, lightning, fire, smoke, explosion, blessing, curse, plague, rain, earthquake, eruption, flood, tornado, battle, conversion, founding, levelup, death, terraform,
+  meteor, lightning, fire, smoke, explosion, blessing, curse, plague, rain, earthquake, eruption, nuke, flood, tornado, battle, conversion, founding, levelup, death, terraform,
 };

@@ -30,7 +30,7 @@ const kinds: EffectKind[] = q.get('kinds') ? (q.get('kinds')!.split(',') as Effe
 const zoom = Number(q.get('zoom') ?? (sheet ? 24 : 34));
 const rot = Number(q.get('rot') ?? 0);
 const scale = Number(q.get('scale') ?? (sheet ? 2 : 3));
-const PEEK: Record<string, number> = { meteor: 1.05, lightning: 0.05, fire: 2, smoke: 2, explosion: 0.3, blessing: 1.5, curse: 1.5, plague: 2.5, rain: 1.5, earthquake: 1.5, eruption: 2.5, flood: 1.6, tornado: 3, battle: 1.5, conversion: 0.9, founding: 0.4, levelup: 1.0, death: 1.2, terraform: 0.45 };
+const PEEK: Record<string, number> = { meteor: 1.05, lightning: 0.05, fire: 2, smoke: 2, explosion: 0.3, blessing: 1.5, curse: 1.5, plague: 2.5, rain: 1.5, earthquake: 1.5, eruption: 2.5, nuke: 3.2, flood: 1.6, tornado: 3, battle: 1.5, conversion: 0.9, founding: 0.4, levelup: 1.0, death: 1.2, terraform: 0.45 };
 const tParam = q.get('t') !== null ? Number(q.get('t')) : null;
 const tFreeze = tParam !== null ? tParam : sheet ? -1 : null; // -1 = per-kind peek time in sheet mode
 const radiusParam = q.get('radius') ? Number(q.get('radius')) : undefined;
