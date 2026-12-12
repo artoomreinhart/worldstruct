@@ -2,7 +2,7 @@
 // hybridisation and bookkeeping.
 
 import type { Ctx } from '../core/api';
-import { DAYS_PER_MONTH, MAX_ERA, Structure, Biome } from '../core/constants';
+import { MAX_ERA, Structure, Biome } from '../core/constants';
 import { clamp, dominant, normalizeShares, shiftShares, topLiege, years } from '../core/util';
 import type { Culture, CultureValues, Id, Settlement } from '../core/types';
 import { ERA_COMPLETE, INNOVATIONS, INNOVATION_BY_ID, INNOV_BY_ERA, RESEARCH_COST, eraName } from './catalog';
@@ -684,11 +684,8 @@ export function install(ctx: Ctx, eng: CultureEngine): void {
 
   ctx.addSystem({
     id: 'culture',
-    daily(w) {
-      const t = w.tick;
-      for (const s of w.settlements.values()) {
-        if ((t + s.id) % DAYS_PER_MONTH === 0) processSettlement(s);
-      }
+    daily() {
+      for (const s of ctx.settlementsDue()) processSettlement(s);
     },
     monthly() {
       refreshPopulation();

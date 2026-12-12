@@ -23,11 +23,13 @@ export interface SocExt {
 export class Spatial {
   private cells = new Map<number, Id[]>();
   count = 0;
+  revision = 0;
   private key(x: number, y: number): number {
     return (y >> 3) * CELL_STRIDE + (x >> 3);
   }
   clear(): void {
     this.cells.clear();
+    this.revision++;
     this.count = 0;
   }
   add(s: Settlement): void {
@@ -36,6 +38,7 @@ export class Spatial {
     if (l) l.push(s.id);
     else this.cells.set(k, [s.id]);
     this.count++;
+    this.revision++;
   }
   remove(s: Settlement): void {
     const l = this.cells.get(this.key(s.x, s.y));
@@ -44,6 +47,7 @@ export class Spatial {
     if (i >= 0) {
       l.splice(i, 1);
       this.count--;
+      this.revision++;
     }
   }
   /** Ids in cells overlapping the square [x-r, x+r] x [y-r, y+r] (may include some outside it). */
@@ -65,6 +69,7 @@ export class Spatial {
 export class Soc {
   readonly world: World;
   readonly index = new Spatial();
+  private pools = new WeakMap<Settlement, { revision: number; radius: number; neighbours: Settlement[] }>();
   /** Ids of world.units simulated by society. */
   readonly unitIds = new Set<Id>();
   constructor(readonly ctx: Ctx) {
@@ -112,6 +117,17 @@ export class Soc {
       if (dx * dx + dy * dy <= r2) out.push(s);
     }
     return out;
+  }
+
+  /** Settlement centres are static. Reuse their food-pool neighbourhood until a town appears or
+   * disappears. The entries are references, so food, occupation and population stay live. */
+  foodPool(s: Settlement, radius: number): readonly Settlement[] {
+    this.ensureIndex();
+    const cached = this.pools.get(s);
+    if (cached && cached.revision === this.index.revision && cached.radius === radius) return cached.neighbours;
+    const neighbours = this.nearSettlements(s.x, s.y, radius);
+    this.pools.set(s, { revision: this.index.revision, radius, neighbours });
+    return neighbours;
   }
 
   /** True when no settlement centre is within Chebyshev distance < minDist. */

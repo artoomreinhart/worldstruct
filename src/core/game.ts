@@ -3,6 +3,7 @@
 import type { Apis, Ctx, ModuleInstall, SpawnTribeOpts, System, WorldgenOpts } from './api';
 import { DAYS_PER_MONTH, DAYS_PER_YEAR, MAX_ERA } from './constants';
 import { EventBus } from './events';
+import { applyGeneratedMap, type GeneratedMap } from './generated';
 import { inBounds, isWater, markAllDirty } from './grid';
 import { Rng } from './rng';
 import type { Settlement, World } from './types';
@@ -29,6 +30,8 @@ export interface NewGameOpts {
   /** Number of starting peoples. */
   tribes: number;
   worldgen?: WorldgenOpts;
+  /** A matching procedural map prepared by the New World menu. */
+  preview?: GeneratedMap;
   sandbox?: boolean;
   /** Era every starting people begins in (index into ERA_NAMES, default 0 = Stone Age). */
   startEra?: number;
@@ -54,7 +57,34 @@ export function createGame(world: World, modules: ModuleInstall[]): Game {
   const events = new EventBus();
   const rng = new Rng(world.rngState);
 
+  // Keep the same iteration order and live insertion/deletion behaviour as Map.values(). No
+  // settlement needs to be checked 30 times by each of the three systems that visit it monthly.
+  const days = Array.from({ length: DAYS_PER_MONTH }, () => new Map<number, Settlement>());
+  let scheduled = 0;
+  function register(s: Settlement): void {
+    const day = days[s.id % DAYS_PER_MONTH];
+    if (!day.has(s.id)) scheduled++;
+    day.set(s.id, s);
+  }
+  function rebuildSchedule(): void {
+    for (const day of days) day.clear();
+    scheduled = 0;
+    for (const s of world.settlements.values()) register(s);
+  }
+  events.on('worldReady', rebuildSchedule);
+  events.on('settlementFounded', ({ settlementId }) => {
+    const s = world.settlements.get(settlementId);
+    if (s) register(s);
+  });
+  events.on('settlementDestroyed', ({ settlementId }) => {
+    if (days[settlementId % DAYS_PER_MONTH].delete(settlementId)) scheduled--;
+  });
+
   const ctx: Ctx = {
+    settlementsDue() {
+      if (scheduled !== world.settlements.size) rebuildSchedule();
+      return days[(DAYS_PER_MONTH - world.tick % DAYS_PER_MONTH) % DAYS_PER_MONTH].values();
+    },
     world,
     rng,
     events,
@@ -124,7 +154,7 @@ export function newGame(opts: NewGameOpts, modules: ModuleInstall[]): Game {
   if (terrain?.voxels) world.ext.voxels = terrain.voxels;
   const game = createGame(world, modules);
   const { ctx } = game;
-  ctx.api.worldgen.generate(world, opts.worldgen);
+  if (terrain || !opts.preview || !applyGeneratedMap(world, opts, opts.preview)) ctx.api.worldgen.generate(world, opts.worldgen);
   if (terrain?.structure || terrain?.road) ctx.api.society.placeScenery(terrain);
   markAllDirty(world);
   const minDist = Math.max(8, Math.floor(Math.sqrt((world.width * world.height_) / Math.max(1, opts.tribes)) * 0.55));

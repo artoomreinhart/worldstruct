@@ -79,6 +79,7 @@ export function mixShares(
 // ---- modifiers ----
 /** Sum of a key over an entity's unexpired modifiers. */
 export function modSum(mods: Modifier[], key: string, tick: number): number {
+  if (!mods.length) return 0;
   let s = 0;
   for (const m of mods) if (m.untilTick > tick && m.effects[key]) s += m.effects[key];
   return s;

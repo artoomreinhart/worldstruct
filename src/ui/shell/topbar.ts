@@ -1,11 +1,10 @@
-// Top bar: menu, world name, date, speed controls, divine power meter, world stats, map modes, ledger.
-
 import type { MapMode } from '../../core/api';
-import { SPEEDS } from '../../core/constants';
-import { activeWars, formatDate, seasonOf } from '../../core/util';
+import { SPEEDS, WATCH_TPS } from '../../core/constants';
+import { activeWars, dayOf, formatDate, monthOf, MONTH_NAMES, seasonOf, yearOf } from '../../core/util';
 import { activeBattles } from '../battleinfo';
 import { fmt, h } from '../dom';
 import type { Hud } from './env';
+import { icon, type IconName } from './icons';
 
 export interface Topbar {
   refresh(): void;
@@ -13,132 +12,176 @@ export interface Topbar {
   setSpeed(i: number): void;
   cycleMap(): void;
   flashPower(): void;
+  escape(): boolean;
 }
 
-const SEASONS = ['🌱 Spring', '☀️ Summer', '🍂 Autumn', '❄️ Winter'];
-const SPEED_LABELS = ['❚❚', '▶', '▶▶', '▶▶▶', '▶▶▶▶', '1y/s', '3y/s', 'MAX'];
-const SPEED_NAMES = ['Paused', 'Slow', 'Normal', 'Fast', 'Faster', 'A year a second', 'Three years a second', 'Maximum'];
-const speedTip = (i: number): string =>
-  SPEEDS[i] === Infinity
-    ? `${SPEED_NAMES[i]}: as fast as your computer can simulate  (${i})`
-    : `${SPEED_NAMES[i]}: ${SPEEDS[i]} days per second${SPEEDS[i] > 150 ? ', if your computer keeps up' : ''}  (${i})`;
-
-const MAP_MODES: Array<{ mode: MapMode; icon: string; label: string; desc: string }> = [
-  { mode: 'terrain', icon: '⛰️', label: 'Terrain', desc: 'Natural terrain and biomes' },
-  { mode: 'political', icon: '👑', label: 'Political', desc: 'Realm borders and colours' },
-  { mode: 'culture', icon: '🎭', label: 'Culture', desc: 'Dominant culture of each settlement' },
-  { mode: 'religion', icon: '🕯️', label: 'Religion', desc: 'Dominant faith of each settlement' },
-  { mode: 'population', icon: '👥', label: 'Population', desc: 'Where people live' },
-  { mode: 'unrest', icon: '🔥', label: 'Unrest', desc: 'Discontent and revolt risk' },
+const SEASONS = ['Spring', 'Summer', 'Autumn', 'Winter'];
+const SPEED_NAMES = ['Paused', 'Slow', 'Normal', 'Fast', 'Faster', '1 yr/s', '3 yr/s', 'Max', 'Battle 1×', 'Battle 0.5×'];
+const MAP_MODES: Array<{ mode: MapMode; icon: IconName; label: string; desc: string }> = [
+  { mode: 'terrain', icon: 'terrain', label: 'Terrain', desc: 'Land, rivers and settlements' },
+  { mode: 'political', icon: 'crown', label: 'Political', desc: 'Realms and vassals' },
+  { mode: 'culture', icon: 'scroll', label: 'Culture', desc: 'Dominant cultures' },
+  { mode: 'religion', icon: 'bless', label: 'Religion', desc: 'Dominant faiths' },
+  { mode: 'population', icon: 'life', label: 'Population', desc: 'Population density' },
+  { mode: 'unrest', icon: 'war', label: 'Unrest', desc: 'Risk of revolt' },
 ];
 
 export function createTopbar(hud: Hud): Topbar {
-  const { app, world, ctx, renderer, shell } = hud;
+  const { app, world, renderer, shell } = hud;
   let lastSpeed = Math.max(1, app.getSpeed());
-
-  // ---- left
-  const menuBtn = h('button', { class: 'ws-btn ws-btn-icon', text: '☰', on: { click: () => hud.menus.open('main') } });
-  shell.tooltip(menuBtn, 'Menu (Esc)');
-  const nameEl = h('div', { class: 'ws-tb-name ws-title', text: world.name });
-  const dateEl = h('div', { class: 'ws-tb-date' });
-  const seasonEl = h('span', { class: 'ws-tb-season ws-dim' });
-  shell.tooltip(dateEl, 'In-game date. One tick is one day; a year has 12 months of 30 days.');
-
-  const speedBtns = SPEED_LABELS.map((label, i) => {
-    const b = h('button', { class: 'ws-btn ws-speed', text: label, on: { click: () => setSpeed(i) } });
-    shell.tooltip(b, i === 0 ? 'Pause  (Space)' : speedTip(i));
-    return b;
-  });
-  const speeds = h('div', { class: 'ws-tb-speeds' }, speedBtns);
-
-  // ---- divine power
-  const meterFill = h('i');
-  const meterText = h('span', { class: 'ws-meter-text' });
-  const meter = h('div', { class: 'ws-meter' }, h('span', { class: 'ws-meter-ico', text: '✦' }), h('div', { class: 'ws-bar' }, meterFill, meterText));
-  shell.tooltip(meter, () => {
-    const d = world.divine;
-    return d.sandbox
-      ? 'Divine power: unlimited (sandbox world).'
-      : `Divine power ${Math.floor(d.power)} / ${d.maxPower}\nSpent on miracles and wrath.\nIt regenerates from your followers and their fervour.`;
-  });
-
-  // ---- stats
-  const stat = (icon: string, tip: string, tab: string): { el: HTMLButtonElement; val: HTMLElement } => {
-    const val = h('span', { class: 'ws-stat-val', text: '0' });
-    const el = h('button', { class: 'ws-btn ws-stat', on: { click: () => shell.openLedger(tab) } }, h('span', { class: 'ws-ico', text: icon }), val);
-    shell.tooltip(el, tip);
-    return { el, val };
+  let popup: { panel: HTMLElement; trigger: HTMLButtonElement } | null = null;
+  const close = (restore = false): boolean => {
+    if (!popup) return false;
+    popup.panel.hidden = true;
+    popup.trigger.setAttribute('aria-expanded', 'false');
+    if (restore) popup.trigger.focus({ preventScroll: true });
+    popup = null;
+    return true;
   };
-  const sPop = stat('👥', 'Total population of the world. Click for the settlement ledger.', 'settlements');
-  const sSet = stat('🏘️', 'Settlements. Click for the settlement ledger.', 'settlements');
-  const sRealm = stat('👑', 'Independent realms. Click for the realm ledger.', 'realms');
-  const sWar = stat('⚔️', 'Wars being fought right now. Click for the war ledger.', 'wars');
-  shell.tooltip(sWar.el, () => {
-    const n = activeBattles(world).length;
-    return `Wars being fought right now. Click for the war ledger.
-${n ? `${n} battle${n > 1 ? 's' : ''} in progress  (B to watch the largest)` : 'No battle in progress.'}`;
+  function dropdown(trigger: HTMLButtonElement, panel: HTMLElement): void {
+    panel.hidden = true;
+    trigger.setAttribute('aria-expanded', 'false');
+    trigger.addEventListener('click', () => {
+      const open = panel.hidden;
+      close();
+      if (open) {
+        popup = { panel, trigger };
+        trigger.setAttribute('aria-expanded', 'true');
+        panel.hidden = false;
+      }
+    });
+  }
+  hud.listen(document, 'pointerdown', (e: PointerEvent) => {
+    if (popup && !popup.panel.contains(e.target as Node) && !popup.trigger.contains(e.target as Node)) close();
+  }, true);
+  hud.listen(document, 'focusin', (e: FocusEvent) => {
+    if (popup && !popup.panel.contains(e.target as Node) && !popup.trigger.contains(e.target as Node)) close();
   });
-  const stats = h('div', { class: 'ws-tb-stats' }, sPop.el, sSet.el, sRealm.el, sWar.el);
-
-  // ---- map modes
-  const modeBtns = new Map<MapMode, HTMLButtonElement>();
-  const modes = h('div', { class: 'ws-tb-modes' });
-  for (const m of MAP_MODES) {
-    const b = h('button', { class: 'ws-btn ws-btn-icon ws-mode', text: m.icon, on: { click: () => setMode(m.mode) } });
-    shell.tooltip(b, `${m.label} map\n${m.desc}\n(M cycles)`);
-    modeBtns.set(m.mode, b);
-    modes.appendChild(b);
+  function action(name: IconName, text: string, tip: string, click?: () => void): HTMLButtonElement {
+    const b = h('button', { class: 'ws-btn ws-action', attrs: { 'aria-label': text } }, icon(name));
+    if (click) b.addEventListener('click', () => { close(); click(); });
+    shell.tooltip(b, tip);
+    return b;
   }
 
-  const ledgerBtn = h('button', { class: 'ws-btn ws-btn-icon', text: '📖', on: { click: () => hud.ledger.toggle() } });
-  shell.tooltip(ledgerBtn, 'Ledger: realms, wars, peoples, faiths, chronicle  (L)');
+  const menu = action('menu', 'Game menu', 'Game menu  (Esc)', () => hud.menus.open('main'));
+  const date = h('div', { class: 'ws-tb-date' });
+  const season = h('div', { class: 'ws-tb-season' });
+  let previousSeason = -1;
+  const calendar = h('div', { class: 'ws-tb-datebox' }, date, season);
+  shell.tooltip(calendar, () => formatDate(world.tick) + '\nOne tick is a day. A year has 12 months of 30 days each.');
+  const pause = action('pause', 'Pause', 'Pause or resume  (Space)', togglePause);
+  pause.classList.add('ws-pause');
+  const speedName = h('span');
+  const speedChoice = h('button', { class: 'ws-btn ws-speed-toggle', attrs: { 'aria-label': 'Simulation speed' } }, speedName, icon('down', 12));
+  shell.tooltip(speedChoice, 'World speed (1–7) · Battle pace (8 or 9)');
+  const speedList = h('div', { class: 'ws-picker ws-speed-list ws-panel' });
+  const speedButtons = SPEEDS.slice(1).map((rate, index) => {
+    const i = index + 1;
+    const b = h('button', { class: 'ws-btn ws-speed', on: { click: () => setSpeed(i) } },
+      h('kbd', { text: String(i) }), h('b', { text: SPEED_NAMES[i] }),
+      h('small', { text: rate === Infinity ? 'Uncapped' : rate + ' days/s' }));
+    if (rate < 1) {
+      b.classList.add('ws-speed-battle');
+      shell.tooltip(b, 'Run the campaign at ' + rate / WATCH_TPS + '× sandbox speed. Keep control of the camera.');
+    }
+    speedList.append(b);
+    return b;
+  });
+  dropdown(speedChoice, speedList);
+  const speeds = h('div', { class: 'ws-tb-speeds' }, pause, speedChoice, speedList);
+  const clock = h('div', { class: 'ws-tb-clock ws-panel' }, menu, calendar, speeds);
 
-  const bar = h(
-    'div',
-    { class: 'ws-topbar ws-panel' },
-    menuBtn,
-    nameEl,
-    h('div', { class: 'ws-tb-datebox' }, dateEl, seasonEl),
-    speeds,
-    h('div', { class: 'ws-tb-spacer' }),
-    meter,
-    stats,
-    modes,
-    ledgerBtn,
-  );
+  const meterFill = h('i');
+  const meterText = h('span', { class: 'ws-meter-text' });
+  const meter = h('div', { class: 'ws-meter', attrs: { 'aria-label': 'Divine power' } },
+    icon('bless', 24), h('div', { class: 'ws-meter-body' }, meterText, h('div', { class: 'ws-bar' }, meterFill)));
+  shell.tooltip(meter, () => world.divine.sandbox ? 'Unlimited divine power in sandbox worlds.'
+    : 'Divine power replenishes as people worship you. Spend it on the tools below.');
+
+  function stat(glyph: IconName, label: string, tab: string) {
+    const val = h('span', { class: 'ws-stat-val' });
+    const el = h('button', {
+      class: 'ws-btn ws-stat', attrs: { 'aria-label': label },
+      on: { click: () => { close(); shell.openLedger(tab); } },
+    }, icon(glyph, 20), val);
+    shell.tooltip(el, label + ' · Open the ledger');
+    return { el, val };
+  }
+  const sPop = stat('life', 'World population', 'settlements');
+  const sSet = stat('house', 'Settlements', 'settlements');
+  const sRealm = stat('crown', 'Independent realms', 'realms');
+  const sWar = stat('war', 'Active wars', 'wars');
+  shell.tooltip(sWar.el, () => {
+    const n = activeBattles(world, renderer.battleView).length;
+    return n ? 'Active wars · ' + n + ' live battle' + (n === 1 ? '' : 's') + '  (B to watch)' : 'Active wars · No battles in progress';
+  });
+  const stats = h('div', { class: 'ws-tb-stats ws-panel' }, meter, sPop.el, sSet.el, sRealm.el, sWar.el);
+
+  const modeButtons = new Map<MapMode, HTMLButtonElement>();
+  const modeName = h('span');
+  const modeChoice = h('button', { class: 'ws-btn ws-mode-toggle', attrs: { 'aria-label': 'Map layers' } },
+    icon('layers', 21), modeName, icon('down', 12));
+  shell.tooltip(modeChoice, 'Map layers  (M to cycle)');
+  const modeList = h('div', { class: 'ws-picker ws-mode-list ws-panel' });
+  for (const m of MAP_MODES) {
+    const b = h('button', { class: 'ws-btn ws-mode', on: { click: () => setMode(m.mode) } },
+      icon(m.icon, 24), h('span', null, h('b', { text: m.label }), h('small', { text: m.desc })));
+    modeButtons.set(m.mode, b);
+    modeList.appendChild(b);
+  }
+  dropdown(modeChoice, modeList);
+  const find = action('search', 'Find on map', 'Find a place or person  (/)', () => hud.menus.open('find'));
+  const ledger = action('book', 'World ledger', 'World ledger  (L)', () => hud.ledger.toggle());
+  const actions = h('div', { class: 'ws-tb-actions ws-panel' }, modeChoice, modeList, find, ledger);
+  const bar = h('div', { class: 'ws-topbar' }, clock, stats, actions);
   hud.root.appendChild(bar);
-  hud.onDispose(() => bar.remove());
+  hud.onDispose(() => { bar.remove(); window.clearTimeout(flashT); });
 
   function setSpeed(i: number): void {
+    close();
     if (i > 0) lastSpeed = i;
     app.setSpeed(i);
     hud.battles?.speedChosen(i);
     refresh();
   }
+  function togglePause(): void {
+    const next = app.getSpeed() === 0 ? lastSpeed : 0;
+    if (hud.battles?.slowActive()) { app.setSpeed(next); refresh(); }
+    else setSpeed(next);
+  }
   function setMode(m: MapMode): void {
+    close();
     renderer.setMapMode(m);
     refresh();
   }
-
+  let previousSpeed = -1;
   function refresh(): void {
-    dateEl.textContent = formatDate(world.tick);
-    seasonEl.textContent = SEASONS[seasonOf(world.tick)];
+    date.textContent = window.innerWidth < 460
+      ? dayOf(world.tick) + ' ' + MONTH_NAMES[monthOf(world.tick)].slice(0, 3) + ' · Y' + yearOf(world.tick)
+      : formatDate(world.tick);
+    const current = seasonOf(world.tick);
+    if (current !== previousSeason) {
+      previousSeason = current;
+      const label = SEASONS[current];
+      season.replaceChildren(icon(label.toLowerCase() as IconName, 15), label);
+    }
     const sp = app.getSpeed();
     const slow = !!hud.battles?.slowActive() && sp > 0;
-    speedBtns.forEach((b, i) => b.classList.toggle('is-active', i === sp && !slow));
-    speeds.classList.toggle('is-slowmo', slow);
-    const d = world.divine;
-    if (d.sandbox) {
-      meterFill.style.width = '100%';
-      meterText.textContent = '∞';
-    } else {
-      meterFill.style.width = `${Math.max(0, Math.min(100, (d.power / Math.max(1, d.maxPower)) * 100))}%`;
-      meterText.textContent = `${Math.floor(d.power)} / ${d.maxPower}`;
+    if (sp !== previousSpeed) {
+      pause.replaceChildren(icon(sp ? 'pause' : 'play', 18));
+      pause.setAttribute('aria-label', sp ? 'Pause' : 'Resume');
+      pause.classList.toggle('is-paused', !sp);
+      previousSpeed = sp;
     }
-    let pop = 0;
+    speedName.textContent = slow ? 'Watch' : SPEED_NAMES[sp].replace('Battle ', '⚔ ');
+    speedButtons.forEach((b, i) => b.classList.toggle('is-active', i + 1 === sp && !slow));
+    const d = world.divine;
+    meterFill.style.width = (d.sandbox ? 100 : Math.max(0, Math.min(100, d.power / Math.max(1, d.maxPower) * 100))) + '%';
+    meterText.textContent = d.sandbox ? 'Unlimited' : Math.floor(d.power) + ' / ' + d.maxPower;
+    let pop = 0, realms = 0;
     for (const s of world.settlements.values()) pop += s.pop;
-    let realms = 0;
-    for (const r of world.realms.values()) if (r.destroyedTick === null && r.liegeId === null && !r.landless && r.settlementIds.length > 0) realms++;
+    for (const r of world.realms.values()) if (r.destroyedTick === null && r.liegeId === null && !r.landless && r.settlementIds.length) realms++;
     sPop.val.textContent = fmt(pop);
     sSet.val.textContent = String(world.settlements.size);
     sRealm.val.textContent = String(realms);
@@ -147,26 +190,17 @@ ${n ? `${n} battle${n > 1 ? 's' : ''} in progress  (B to watch the largest)` : '
     sWar.el.classList.toggle('is-hot', wars > 0);
     sWar.el.classList.toggle('is-battle', activeBattles(world).length > 0);
     const mode = renderer.getMapMode();
-    for (const [m, b] of modeBtns) b.classList.toggle('is-active', m === mode);
-    void ctx;
+    modeName.textContent = MAP_MODES.find(m => m.mode === mode)?.label ?? '';
+    for (const [m, b] of modeButtons) b.classList.toggle('is-active', m === mode);
   }
 
   let flashT = 0;
   refresh();
   return {
-    refresh,
-    setSpeed,
-    togglePause() {
-      if (hud.battles?.slowActive()) {
-        // pausing/resuming while watching keeps the slow-motion override
-        app.setSpeed(app.getSpeed() === 0 ? Math.max(1, lastSpeed) : 0);
-        refresh();
-        return;
-      }
-      setSpeed(app.getSpeed() === 0 ? lastSpeed : 0);
-    },
+    refresh, setSpeed, togglePause,
+    escape: () => close(true),
     cycleMap() {
-      const i = MAP_MODES.findIndex((m) => m.mode === renderer.getMapMode());
+      const i = MAP_MODES.findIndex(m => m.mode === renderer.getMapMode());
       setMode(MAP_MODES[(i + 1) % MAP_MODES.length].mode);
     },
     flashPower() {

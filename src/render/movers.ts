@@ -2,10 +2,12 @@
 
 import * as THREE from 'three';
 import { Biome, techAgeOfEra } from '../core/constants';
-import type { Army, Unit, World } from '../core/types';
+import type { Army, Battle, Unit, World } from '../core/types';
+import type { ViewBounds } from './view';
 import type { ModelKind, ModelLibrary } from './contract';
 import { s2l, type RGB } from './palette';
 import { surfaceY, floorY } from './terrain';
+import { putWildlife } from './wildlife';
 
 export interface Bucket {
   mesh: THREE.InstancedMesh;
@@ -19,6 +21,8 @@ interface MState {
   h: number;
   stamp: number;
   ang: number;
+  distance: number;
+  gait: number;
 }
 
 const KIND_INDEX: Record<string, number> = {};
@@ -31,6 +35,7 @@ export interface MoverEnv {
   world: World;
   /** Armies that are fighting a tactical battle are drawn as regiments instead. */
   hideArmy?(armyId: number): boolean;
+  view?: ViewBounds;
   realmColor(realmId: number | null): RGB; // sRGB
   faithColor(religionId: number | null): RGB; // sRGB
 }
@@ -210,10 +215,10 @@ export class Movers {
     return rgb;
   }
 
-  private state(map: Map<number, MState>, id: number, px: number, py: number): MState {
+  private state(map: Map<number, MState>, id: number, px: number, py: number, facing: number): MState {
     let s = map.get(id);
     if (!s) {
-      s = { x: px, y: py, h: 0, stamp: this.stamp, ang: 0 };
+      s = { x: px, y: py, h: 0, stamp: this.stamp, ang: facing, distance: 0, gait: 0 };
       const w = this.env.world;
       s.h = this.heightAt(w, px, py);
       map.set(id, s);
@@ -235,31 +240,41 @@ export class Movers {
     return w.biome[y * w.width + x] <= Biome.Lake;
   }
 
-  private smooth(s: MState, px: number, py: number, dt: number): boolean {
-    const dx = px - s.x;
-    const dy = py - s.y;
-    let moved = false;
-    if (dx * dx + dy * dy > 4) {
-      s.x = px;
-      s.y = py;
-    } else {
-      const k = 1 - Math.exp(-dt * 9);
-      s.x += dx * k;
-      s.y += dy * k;
-      moved = dx * dx + dy * dy > 0.0004;
+  private smooth(s: MState, mover: Army | Unit, dt: number): boolean {
+    const dx = mover.px - s.x, dy = mover.py - s.y;
+    const d2 = dx * dx + dy * dy;
+    if (d2 > 4) {
+      // Catch up immediately after a jump in time, including changes in elevation.
+      s.x = mover.px;
+      s.y = mover.py;
+      s.ang = mover.facing;
+      s.gait = 0;
+      s.h = this.heightAt(this.env.world, s.x, s.y);
+      return false;
     }
+    const k = 1 - Math.exp(-dt * 9);
+    s.x += dx * k;
+    s.y += dy * k;
+    if (mover.facing !== s.ang) {
+      const diff = mover.facing - s.ang;
+      const turn = Math.atan2(Math.sin(diff), Math.cos(diff));
+      s.ang = Math.abs(turn) < 0.001 ? mover.facing : s.ang + turn * k;
+    }
+    const moving = d2 > 0.0004;
+    if (moving) s.distance += Math.sqrt(d2) * k;
+    s.gait += ((moving ? 1 : 0) - s.gait) * k;
     const target = this.heightAt(this.env.world, s.x, s.y);
     s.h += (target - s.h) * (1 - Math.exp(-dt * 16));
-    return moved;
+    return moving;
   }
 
-  update(dt: number, time: number): void {
+  update(dt: number, time: number, zoom = 48, motion = true): void {
     const w = this.env.world;
     this.stamp++;
     const bs = this.buckets;
     bs.begin();
-    for (const a of w.armies.values()) this.putArmy(a, dt, time);
-    for (const u of w.units.values()) this.putUnit(u, dt, time);
+    for (const a of w.armies.values()) this.putArmy(a, dt, time, motion);
+    for (const u of w.units.values()) this.putUnit(u, dt, time, zoom, motion);
     bs.end();
     if ((this.stamp & 127) === 0) {
       for (const m of [this.armies, this.units]) for (const [k, v] of m) if (v.stamp !== this.stamp) m.delete(k);
@@ -271,21 +286,20 @@ export class Movers {
     return techAgeOfEra(w.cultures.get(cultureId)?.era ?? 0);
   }
 
-  private putArmy(a: Army, dt: number, time: number): void {
+  private putArmy(a: Army, dt: number, time: number, motion: boolean): void {
     const w = this.env.world;
-    const s = this.state(this.armies, a.id, a.px, a.py);
-    const moved = this.smooth(s, a.px, a.py, dt);
+    const s = this.state(this.armies, a.id, a.px, a.py, a.facing);
+    const moved = this.smooth(s, a, dt);
     if (this.env.hideArmy?.(a.id)) return;
+    if (this.env.view && !this.env.view.intersects(s.x, s.y, s.h, s.h + 2, 1, 1)) return;
     const onWater = a.embarked || this.isWaterAt(w, s.x, s.y);
-    const snapped = Math.round(a.facing / (Math.PI / 4)) * (Math.PI / 4);
     let x = s.x;
     let z = s.y;
     let y = s.h;
     const bs = this.buckets;
     const rgb = this.linRealm(a.realmId);
     if (onWater) {
-      y += Math.sin(time * 2.2 + a.id) * 0.018;
-      bs.put(bs.get('ship', a.id, this.ageOfArmy(w, a)), x, y, z, -snapped, 1, rgb);
+      this.putShip(s, a.id, this.ageOfArmy(w, a), time, motion, rgb);
       return;
     }
     if (a.state === 'sieging') {
@@ -300,48 +314,42 @@ export class Movers {
         x = cx + (dx / l) * 0.32;
         z = cy + (dy / l) * 0.32;
       }
-    } else if (a.state === 'fighting') {
+    } else if (motion && a.state === 'fighting') {
       x += Math.sin(time * 37 + a.id * 3) * 0.045;
       z += Math.cos(time * 31 + a.id) * 0.045;
       y += Math.max(0, Math.sin(time * 19 + a.id)) * 0.03;
-    } else if (moved || a.pathIndex < a.path.length) {
-      y += Math.abs(Math.sin(time * 9 + a.id)) * 0.028;
+    } else if (motion && moved) {
+      y += Math.abs(Math.sin(s.distance * 19)) * 0.028 * s.gait;
     }
     const sc = Math.max(0.85, Math.min(1.3, 0.75 + 0.1 * Math.log10(Math.max(10, a.soldiers))));
-    bs.put(bs.get(a.isRebel ? 'army_rebel' : 'army', 0, this.ageOfArmy(w, a)), x, y, z, -snapped, sc, rgb);
+    bs.put(bs.get(a.isRebel ? 'army_rebel' : 'army', 0, this.ageOfArmy(w, a)), x, y, z, -s.ang, sc, rgb);
   }
 
-  private putUnit(u: Unit, dt: number, time: number): void {
+  private putShip(s: MState, id: number, age: number, time: number, motion: boolean, rgb: RGB): void {
+    const wave = time * 2.2 + id;
+    const y = s.h + (motion ? Math.sin(wave) * 0.018 : 0);
+    const pitch = motion ? Math.cos(wave) * 0.034 : 0;
+    this.buckets.putPitch(this.buckets.get('ship', id, age), s.x, y, s.y, -s.ang, pitch, 1, rgb);
+  }
+
+  private putUnit(u: Unit, dt: number, time: number, zoom: number, motion: boolean): void {
     const w = this.env.world;
-    const s = this.state(this.units, u.id, u.px, u.py);
-    const moved = this.smooth(s, u.px, u.py, dt);
-    const snapped = Math.round(u.facing / (Math.PI / 4)) * (Math.PI / 4);
+    const s = this.state(this.units, u.id, u.px, u.py, u.facing);
+    const moved = this.smooth(s, u, dt);
+    if (this.env.view && !this.env.view.intersects(s.x, s.y, s.h, s.h + 2, 1, 1)) return;
     const bs = this.buckets;
-    const x = s.x;
-    const z = s.y;
-    let y = s.h;
-    let kind: ModelKind = u.kind;
-    let rgb: RGB = WHITE;
-    switch (u.kind) {
-      case 'missionary':
-        rgb = this.linFaith(u.religionId);
-        break;
-      case 'ship':
-      case 'herd':
-      case 'predator':
-      case 'monster':
-        rgb = u.realmId !== null ? this.linRealm(u.realmId) : WHITE;
-        break;
-      default:
-        rgb = u.realmId !== null ? this.linRealm(u.realmId) : WHITE;
+    if (u.kind === 'herd' || u.kind === 'predator') {
+      putWildlife(bs, w, u, s, zoom, motion ? time : null);
+      return;
     }
-    const water = this.isWaterAt(w, s.x, s.y);
-    if (u.kind === 'ship' || (water && u.kind !== 'monster')) kind = 'ship';
-    if (kind === 'ship') y += Math.sin(time * 2.2 + u.id) * 0.018;
-    else if (moved || u.pathIndex < u.path.length) y += Math.abs(Math.sin(time * 9 + u.id * 1.7)) * (u.kind === 'monster' ? 0.02 : 0.025);
-    const wildlife = kind === 'herd' || kind === 'predator' || kind === 'monster';
-    const age = wildlife ? 0 : techAgeOfEra(w.cultures.get(u.cultureId ?? -1)?.era ?? 0);
-    bs.put(bs.get(kind, kind === 'ship' ? u.id : u.variant, age), x, y, z, -snapped, 1, rgb);
+    const rgb = u.kind === 'missionary' ? this.linFaith(u.religionId) : this.linRealm(u.realmId);
+    const age = u.kind === 'monster' ? 0 : techAgeOfEra(w.cultures.get(u.cultureId ?? -1)?.era ?? 0);
+    if (u.kind === 'ship' || (u.kind !== 'monster' && this.isWaterAt(w, s.x, s.y))) {
+      this.putShip(s, u.id, age, time, motion, rgb);
+      return;
+    }
+    const bob = motion && moved ? Math.abs(Math.sin(s.distance * 19)) * s.gait * 0.025 : 0;
+    bs.put(bs.get(u.kind, u.variant, age), s.x, s.h + bob, s.y, -s.ang, 1, rgb);
   }
 
   /** Current smoothed pose for selection rings. */
@@ -367,7 +375,7 @@ export class Flames {
   constructor(lib: ModelLibrary, mat: THREE.Material) {
     this.buckets = new BucketSet(this.group, lib, mat);
   }
-  update(world: World, tiles: Iterable<number[]>, time: number): void {
+  update(world: World, tiles: Iterable<number[]>, time: number, finishing: readonly Battle[]): void {
     const bs = this.buckets;
     bs.begin();
     for (const list of tiles) {
@@ -376,6 +384,7 @@ export class Flames {
         if (world.fire[i] === 0) continue;
         const x = i % world.width;
         const y = (i / world.width) | 0;
+        if (finishing.length && finishing.some(b => (x - b.x) ** 2 + (y - b.y) ** 2 <= (b.radius + 1) ** 2)) continue;
         const fy = floorY(world, i);
         const ph = x * 12.9898 + y * 78.233;
         const n = 0.5 + 0.5 * Math.sin(time * 11 + ph) * Math.sin(time * 7.3 + ph * 1.7);

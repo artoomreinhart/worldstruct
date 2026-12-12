@@ -18,7 +18,18 @@ export function stepFire(ctx: Ctx, rt: NatureRuntime): void {
   const rng = ctx.rng;
 
   const burning: number[] = [];
-  for (let i = 0; i < n; i++) if (fire[i] !== 0) burning.push(i);
+  // An idle planet can contain a million empty cells. Skip zero words while preserving row-major
+  // spread order, including ignitions made directly by powers and the tail of odd-sized worlds.
+  let i = 0;
+  if (fire.byteOffset % 4 === 0) {
+    const words = new Uint32Array(fire.buffer, fire.byteOffset, Math.floor(n / 4));
+    for (let k = 0; k < words.length; k++) {
+      if (!words[k]) continue;
+      for (let j = k * 4; j < k * 4 + 4; j++) if (fire[j]) burning.push(j);
+    }
+    i = words.length * 4;
+  }
+  for (; i < n; i++) if (fire[i]) burning.push(i);
   if (!burning.length) return;
   const cap = Math.max(80, Math.floor(rt.landCount / 60));
   let count = burning.length;

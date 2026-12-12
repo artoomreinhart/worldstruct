@@ -1,6 +1,6 @@
-import { STRUCTURE_NAMES, TIER_NAMES, BIOME_NAMES, RESOURCE_NAMES, SEA_LEVEL } from '../../../core/constants';
+import { ERA_NAMES, STRUCTURE_NAMES, TIER_NAMES, BIOME_NAMES, RESOURCE_NAMES, SEA_LEVEL } from '../../../core/constants';
 import type { Id } from '../../../core/types';
-import { formatDate } from '../../../core/util';
+import { dominant, formatDate } from '../../../core/util';
 import { fmt, h } from '../../dom';
 import { bannerSrc } from '../links';
 import { Env, fmtSpan, fmtYear, num, safe, yearsBetween, nice } from '../core';
@@ -16,6 +16,7 @@ export function settlementView(env: Env, id: Id): View {
   if (!s) return tomb(env, { type: 'settlement', id }, 'Settlement', 'was razed');
   const realm = w.realms.get(s.realmId);
   const capital = realm?.capitalId === s.id;
+  const culture = w.cultures.get(dominant(s.cultures));
   const col = (rid: Id): number | undefined => w.religions.get(rid)?.color;
   const ccol = (cid: Id): number | undefined => w.cultures.get(cid)?.color;
 
@@ -28,6 +29,7 @@ export function settlementView(env: Env, id: Id): View {
     status.length ? h('div', { class: 'wp-statuses' }, ...status) : null,
     sec(null, () => [
       kv('Realm', [realm ? link(env, { type: 'realm', id: s.realmId }) : 'none', capital ? chip('Capital', 'gold') : null]),
+      culture ? kv('Architecture', ERA_NAMES[culture.era] + ' · ' + nice(culture.archStyle)) : null,
       kv('Founded', `${formatDate(s.foundedTick)} (${yearsBetween(s.foundedTick, env.tick)}y ago)`),
       kv('Location', `${s.x}, ${s.y}`),
     ]),
@@ -50,7 +52,20 @@ export function settlementView(env: Env, id: Id): View {
     sec('Buildings', () => {
       const wrap = h('div', { class: 'wp-chips' });
       s.buildings.forEach((n, i) => {
-        if (n > 0 && i !== 0) wrap.appendChild(chip(`${STRUCTURE_NAMES[i] ?? 'Structure ' + i} x${n}`));
+        if (!n || !i) return;
+        const kind = STRUCTURE_NAMES[i] ?? 'Structure ' + i;
+        const visit = h('button', { class: 'ws-btn wp-visit', text: kind + ' ×' + n, on: { click: () => {
+          let best = -1;
+          for (const j of s.tiles) {
+            if (w.structure[j] === i && (best < 0 || w.structureVariant[j] > w.structureVariant[best])) best = j;
+          }
+          if (best < 0) return;
+          const view = env.ctx.renderer;
+          if (view && view.getCamera().zoom < 7) view.setCamera({ zoom: 7 });
+          env.selectSel({ type: 'tile', x: best % w.width, y: Math.floor(best / w.width) }, true);
+        } } });
+        env.shell.tooltip(visit, 'Visit the most developed ' + kind.toLowerCase() + ' in ' + s.name);
+        wrap.append(visit);
       });
       return wrap.childNodes.length ? wrap : h('span', { class: 'ws-dim', text: 'No structures' });
     }),
@@ -109,7 +124,7 @@ export function tileView(env: Env, x: number, y: number): View {
       kv('Resource', RESOURCE_NAMES[w.resource[i]] ?? 'None'),
       kv('River', RIVER[w.river[i]] ?? 'None'),
       kv('Road', ROAD[w.road[i]] ?? 'None'),
-      kv('Structure', struct ? `${STRUCTURE_NAMES[struct] ?? '?'}${w.structureVariant[i] ? ' (level ' + w.structureVariant[i] + ')' : ''}` : 'None'),
+      kv('Structure', struct ? (STRUCTURE_NAMES[struct] ?? '?') + ' · Level ' + (w.structureVariant[i] + 1) : 'None'),
     ]),
     sec('Ownership', () => [
       kv('Settlement', settle ? link(env, { type: 'settlement', id: settle.id }) : h('span', { class: 'ws-dim', text: 'Unclaimed land' })),
@@ -118,9 +133,8 @@ export function tileView(env: Env, x: number, y: number): View {
   ];
   return {
     art: pixelImg(tileIconUrl(biome), 48, 48),
-    title: `${BIOME_NAMES[biome] ?? 'Tile'} (${x}, ${y})`,
+    title: `${(struct && STRUCTURE_NAMES[struct]) || BIOME_NAMES[biome] || 'Tile'} (${x}, ${y})`,
     subtitle: fmtYear(env.tick) === '' ? '' : settle ? `Territory of ${settle.name}` : 'Wilderness',
     body,
   };
 }
-void nice;

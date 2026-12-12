@@ -4,50 +4,14 @@ import { kitFor } from './kits';
 import type { Gen } from './kit';
 import { chimney, cone, disc, dome, fenceRect, flag, gable, hip, stairsPz } from './shapes';
 import { barrel, cow, crate, haystack, horse, sack, sheep } from './animals';
+import { house, farm } from './homesteads';
 import { CIVIC_GENS } from './civic';
 import { LANDMARK_GENS } from './landmarks';
 
 
-const WOOD = 0x8a5d34, WOOD2 = 0x6b4426, LOG = 0x93633a, LOGEND = 0xd8ae72, SOIL = 0x6b4a2c, GREY = 0x8a8c92, GREYD = 0x6c6e75;
+const WOOD = 0x8a5d34, WOOD2 = 0x6b4426, LOG = 0x93633a, LOGEND = 0xd8ae72, GREY = 0x8a8c92, GREYD = 0x6c6e75;
 
 // ------------------------------------------------------------------------------------------------
-const house: Gen = (b, { style, level, variant }) => {
-  const K = kitFor(style);
-  if (style === 'yurt') {
-    const rs = [3, 4, 5, 6][level];
-    K.hall(b, -rs, -rs, rs * 2, rs * 2, [5, 6, 8, 9][level]);
-    if (level >= 3) K.hall(b, 3, 3, 6, 6, 5);
-    return;
-  }
-  const sizes = [[8, 7, 5], [10, 8, 6], [10, 8, 11], [10, 8, 10]];
-  const [w, d, h] = sizes[level];
-  const wing = level === 3;
-  const x0 = wing ? -8 : -Math.floor(w / 2), z0 = wing ? -6 : -Math.floor(d / 2);
-  const top = K.hall(b, x0, z0, w, d, h, { storeys: level >= 2 ? 2 : 1, ridgeX: variant % 2 === 0 });
-  if (level >= 1 && style !== 'adobe' && style !== 'marble' && style !== 'pagoda') chimney(b, x0 + w - 3, h, z0 + 1, Math.max(2, top - h - 1));
-  if (wing) K.hall(b, 3, 0, 5, 7, 6, { ridgeX: variant % 2 !== 0 });
-};
-
-// ------------------------------------------------------------------------------------------------
-const farm: Gen = (b, { style, level, variant }) => {
-  const K = kitFor(style);
-  const crops = [[0xe0bc4a, 0xc79a30], [0x5cae3e, 0x3f8a2e], [0xb0457a, 0x8a3560]];
-  const [c1, c2] = crops[variant % 3];
-  b.box(-8, 0, -8, 11, 1, 11, SOIL);
-  for (let i = 0; i < 5; i++) b.box(-8, 1, -7 + i * 2, 11, i % 2 ? 1 : 1, 1, i % 2 ? c2 : c1);
-  if (variant % 3 === 2) for (let i = 0; i < 5; i++) b.decal('py', 2, -6 + i * 2, -7 + i * 2, 1, 1, 0xf0c0d8);
-  K.hall(b, 3, 3, 4, 4, 4, { noWindows: true });
-  if (level >= 1) haystack(b, -5, 5, 0, 2);
-  if (level >= 2) {
-    // scarecrow in the field
-    b.box(-3, 1, -3, 1, 5, 1, WOOD2);
-    b.box(-4, 4, -3, 3, 1, 1, WOOD2);
-    b.box(-4, 6, -4, 3, 2, 3, 0xe0c070);
-    b.box(-4, 8, -4, 3, 1, 3, 0x6b4a2a);
-  }
-  if (level >= 3) { haystack(b, 0, 6, 0, 2); fenceRect(b, -9, -9, 13, 13, WOOD, WOOD2, 1); }
-};
-
 const pasture: Gen = (b, { style, level, variant }) => {
   const K = kitFor(style);
   fenceRect(b, -8, -8, 16, 16, WOOD, WOOD2, 2);

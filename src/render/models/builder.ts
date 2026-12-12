@@ -1,10 +1,16 @@
 // Voxel box builder: collects axis-aligned boxes (integer voxel units, default 1/16 tile) and emits a
-// non-indexed BufferGeometry with position / normal / color / tint attributes.
+// indexed BufferGeometry with position / normal / color / tint attributes.
 // Origin = bottom-centre of the tile, +Y up. Faces hidden between touching boxes are skipped, bottom
 // faces are never emitted (the camera always looks down). Flat "decals" (windows, beams, doors) are
 // single quads laid just above a surface and cost 2 triangles each.
 
 import * as THREE from 'three';
+import { CompactQuads } from '../quads';
+
+// Reused only during synchronous builds. The returned geometry owns compact copies of all buffers.
+const faces = new CompactQuads();
+let occupied = new Uint8Array(16384);
+let tints = new Uint8Array(1024);
 
 export type Face = 'px' | 'nx' | 'pz' | 'nz' | 'py';
 
@@ -44,6 +50,12 @@ export class VoxelBuilder {
   maxY = 0;
   /** Vertical offset applied to everything added after it is set (for building on plinths). */
   oy = 0;
+  private vent?: THREE.Vector3;
+
+  /** Local origin of a visible chimney. Used by the close-range ambient layer. */
+  smokeAt(x: number, y: number, z: number): void {
+    this.vent = new THREE.Vector3(x, y + this.oy, z).multiplyScalar(1 / this.unit);
+  }
 
   constructor(public readonly unit = 16, private readonly seed = 1) {}
 
@@ -78,17 +90,33 @@ export class VoxelBuilder {
   }
 
   build(): THREE.BufferGeometry {
-    const occ = new Set<number>();
-    const key = (x: number, y: number, z: number) => (x + 256) + 512 * (z + 256) + 262144 * (y + 16);
+    // One empty voxel of padding lets the exposure tests look at all six neighbours.
+    // A tiny contiguous grid avoids allocating and hashing thousands of coordinate keys per model.
+    let x0 = 0, y0 = 0, z0 = 0, xmax = 0, ymax = 0, zmax = 0;
     for (const b of this.boxes) {
-      for (let y = b.y; y < b.y + b.h; y++)
-        for (let z = b.z; z < b.z + b.d; z++)
-          for (let x = b.x; x < b.x + b.w; x++) occ.add(key(x, y, z));
+      x0 = Math.min(x0, b.x); y0 = Math.min(y0, b.y); z0 = Math.min(z0, b.z);
+      xmax = Math.max(xmax, b.x + b.w);
+      ymax = Math.max(ymax, b.y + b.h);
+      zmax = Math.max(zmax, b.z + b.d);
     }
-    const pos: number[] = [];
-    const nor: number[] = [];
-    const col: number[] = [];
-    const tnt: number[] = [];
+    const row = xmax - x0 + 2, slice = row * (zmax - z0 + 2);
+    const offset = 1 - x0 + (1 - z0) * row + (1 - y0) * slice;
+    const size = slice * (ymax - y0 + 2);
+    if (occupied.length < size) occupied = new Uint8Array(size);
+    const occ = occupied;
+    occ.fill(0, 0, size);
+    const key = (x: number, y: number, z: number) => offset + x + z * row + y * slice;
+    for (const b of this.boxes) {
+      for (let y = b.y; y < b.y + b.h; y++) {
+        for (let z = b.z; z < b.z + b.d; z++) {
+          const first = key(b.x, y, z);
+          occ.fill(1, first, first + b.w);
+        }
+      }
+    }
+    faces.reset();
+    const capacity = (this.boxes.length * 5 + this.decals.length) * 4;
+    if (tints.length < capacity) tints = new Uint8Array(capacity);
     const inv = 1 / this.unit;
 
     const quad = (
@@ -96,19 +124,14 @@ export class VoxelBuilder {
       cx: number, cy: number, cz: number, dx: number, dy: number, dz: number,
       nx: number, ny: number, nz: number, r: number, g: number, b: number, tint: number, off: number,
     ) => {
-      // auto-fix winding so the geometric normal matches (nx,ny,nz)
-      const ux = bx - ax, uy = by - ay, uz = bz - az;
-      const vx = cx - ax, vy = cy - ay, vz = cz - az;
-      const gx = uy * vz - uz * vy, gy = uz * vx - ux * vz, gz = ux * vy - uy * vx;
-      let v = [ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz];
-      if (gx * nx + gy * ny + gz * nz < 0) v = [dx, dy, dz, cx, cy, cz, bx, by, bz, ax, ay, az];
-      const idx = [0, 1, 2, 0, 2, 3];
-      for (const i of idx) {
-        pos.push(v[i * 3] * inv + nx * off, v[i * 3 + 1] * inv + ny * off, v[i * 3 + 2] * inv + nz * off);
-        nor.push(nx, ny, nz);
-        col.push(r, g, b);
-        tnt.push(tint);
-      }
+      const ox = nx * off, oy = ny * off, oz = nz * off;
+      const start = faces.n * 4;
+      tints.fill(Math.round(255 * tint), start, start + 4);
+      faces.quadLin(
+        ax * inv + ox, ay * inv + oy, az * inv + oz, bx * inv + ox, by * inv + oy, bz * inv + oz,
+        cx * inv + ox, cy * inv + oy, cz * inv + oz, dx * inv + ox, dy * inv + oy, dz * inv + oz,
+        nx, ny, nz, r, g, b,
+      );
     };
 
     for (const bx of this.boxes) {
@@ -117,23 +140,23 @@ export class VoxelBuilder {
       const r = Math.min(1, bx.r * bx.f), g = Math.min(1, bx.g * bx.f), b = Math.min(1, bx.b * bx.f);
       // top
       let exposed = false;
-      for (let zz = z; zz < z1 && !exposed; zz++) for (let xx = x; xx < x1; xx++) if (!occ.has(key(xx, y1, zz))) { exposed = true; break; }
+      for (let zz = z; zz < z1 && !exposed; zz++) for (let xx = x; xx < x1; xx++) if (!occ[key(xx, y1, zz)]) { exposed = true; break; }
       if (exposed) quad(x, y1, z, x1, y1, z, x1, y1, z1, x, y1, z1, 0, 1, 0, r, g, b, tint, 0);
       // +x
       exposed = false;
-      for (let yy = y; yy < y1 && !exposed; yy++) for (let zz = z; zz < z1; zz++) if (!occ.has(key(x1, yy, zz))) { exposed = true; break; }
+      for (let yy = y; yy < y1 && !exposed; yy++) for (let zz = z; zz < z1; zz++) if (!occ[key(x1, yy, zz)]) { exposed = true; break; }
       if (exposed) quad(x1, y, z1, x1, y, z, x1, y1, z, x1, y1, z1, 1, 0, 0, r, g, b, tint, 0);
       // -x
       exposed = false;
-      for (let yy = y; yy < y1 && !exposed; yy++) for (let zz = z; zz < z1; zz++) if (!occ.has(key(x - 1, yy, zz))) { exposed = true; break; }
+      for (let yy = y; yy < y1 && !exposed; yy++) for (let zz = z; zz < z1; zz++) if (!occ[key(x - 1, yy, zz)]) { exposed = true; break; }
       if (exposed) quad(x, y, z, x, y, z1, x, y1, z1, x, y1, z, -1, 0, 0, r, g, b, tint, 0);
       // +z
       exposed = false;
-      for (let yy = y; yy < y1 && !exposed; yy++) for (let xx = x; xx < x1; xx++) if (!occ.has(key(xx, yy, z1))) { exposed = true; break; }
+      for (let yy = y; yy < y1 && !exposed; yy++) for (let xx = x; xx < x1; xx++) if (!occ[key(xx, yy, z1)]) { exposed = true; break; }
       if (exposed) quad(x, y, z1, x1, y, z1, x1, y1, z1, x, y1, z1, 0, 0, 1, r, g, b, tint, 0);
       // -z
       exposed = false;
-      for (let yy = y; yy < y1 && !exposed; yy++) for (let xx = x; xx < x1; xx++) if (!occ.has(key(xx, yy, z - 1))) { exposed = true; break; }
+      for (let yy = y; yy < y1 && !exposed; yy++) for (let xx = x; xx < x1; xx++) if (!occ[key(xx, yy, z - 1)]) { exposed = true; break; }
       if (exposed) quad(x1, y, z, x, y, z, x, y1, z, x1, y1, z, 0, 0, -1, r, g, b, tint, 0);
     }
 
@@ -150,13 +173,11 @@ export class VoxelBuilder {
       }
     }
 
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
-    geo.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(nor), 3));
-    geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(col), 3));
-    geo.setAttribute('tint', new THREE.BufferAttribute(new Float32Array(tnt), 1));
+    const geo = faces.toGeometry();
+    if (!geo) throw new Error('Voxel model has no exposed faces');
+    geo.setAttribute('tint', new THREE.BufferAttribute(tints.slice(0, faces.n * 4), 1, true));
+    if (this.vent) geo.userData.vent = this.vent;
     geo.computeBoundingBox();
-    geo.computeBoundingSphere();
     return geo;
   }
 }

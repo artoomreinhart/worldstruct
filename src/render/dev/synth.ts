@@ -492,6 +492,7 @@ export function buildSynth(opts: SynthOpts): Synth {
       events: new EventBus(),
       api: {} as any,
       addSystem() {},
+      settlementsDue: () => [],
       newId: () => world.nextId++,
       chronicle() {},
       spawnTribe: () => null,

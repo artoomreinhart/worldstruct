@@ -60,6 +60,7 @@ export type ModelKind =
   | 'ship'
   | 'herd' // variant = species (deer, sheep, bison, horses, camels...)
   | 'predator' // variant = wolf, bear, big cat
+  | 'wild_body' | 'wild_head' | 'wild_leg' | 'wild_distant' // 6 herd species followed by 3 predators
   | 'monster'
   // ---- battlefield figures (tactical battles) ----
   // One figure stands for several men. `style` = the army culture's archStyle (equipment flavour),
@@ -95,6 +96,8 @@ export interface ModelSpec {
    * a kind without an era generator keeps its classic look.
    */
   age?: number;
+  /** Pre-industrial era 0..5. Omitted for the traditional architecture-kit preview. */
+  era?: number;
 }
 
 /**
@@ -105,8 +108,8 @@ export interface ModelSpec {
  *    grid so it reads as pixel art; origin at the bottom-centre of the tile, +Y up.
  *  - Fits the tile footprint: |x|,|z| <= 0.5 (most structures ~0.8 wide). Heights: hut 0.35, house 0.5,
  *    temple/palace up to 1.2, monument up to 1.6, trees 0.5..1.1, people ~0.22, animals ~0.2.
- *  - Attributes: `position`, `normal`, `color` (RGB float, set via THREE.Color so it is in the working
- *    colour space) and `tint` (1 float per vertex: 0 = keep vertex colour, 1 = replace with the
+ *  - Attributes: `position`, `normal`, `color` (normalized linear RGB in the working colour
+ *    space) and `tint` (one normalized value per vertex: 0 = keep vertex colour, 1 = replace with the
  *    per-instance tint colour — roofs/banners/trim take the realm or faith colour).
  *  - Geometries are cached by spec and never mutated after being returned.
  */
@@ -114,6 +117,7 @@ export interface ModelLibrary {
   get(spec: ModelSpec): THREE.BufferGeometry;
   /** Number of distinct shape variants available for a kind (>= 1). */
   variants(kind: ModelKind): number;
+  dispose(): void;
 }
 
 /** View info the render core passes so effects can billboard / cull / stay pixel-aligned. */

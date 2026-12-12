@@ -257,3 +257,38 @@
 .wp-bbadge { margin-left: 4px; color: #ff6a4a; cursor: pointer; animation: wp-bpulse 1.2s steps(2) infinite; }
 @keyframes wp-bpulse { 50% { opacity: 0.35; } }
 .wp-tomb-actions { padding-top: 8px; text-align: center; }
+
+/* Keep the inspector navigation and every ledger section reachable without sideways tab scrolling. */
+.wp-nav { align-items: center; }
+.wp-nav .ws-label { margin-left: 5px; font-size: 11px; }
+.wp-nav .ws-btn { min-height: 31px; padding: 3px 8px; font-size: 12px; }
+.wp-slot .ws-btn.wp-visit {
+  min-height: 27px; padding: 3px 7px; font: 14px/1.25 var(--ws-font-body);
+  letter-spacing: 0; text-transform: none; color: #bde9ef; border-width: 1px;
+}
+.wp-ledger .wp-choose-tab { display: none; }
+.wp-lcontent { overscroll-behavior: contain; }
+.wp-ltable tr:hover td { background-color: var(--ws-panel-3); }
+@media (max-width: 920px) {
+  .wp-ledger .wp-ltabs { display: none; }
+  .wp-ledger .wp-choose-tab { display: block; flex: none; padding: 6px 10px; margin: 6px 8px; min-height: 36px; color: var(--ws-gold); font-size: 16px; }
+  .wp-ltable th:first-child, .wp-ltable td:first-child {
+    position: sticky; left: 0; background: var(--ws-panel-2); box-shadow: 2px 0 #0e1c29;
+    max-width: min(155px, 42vw); text-overflow: ellipsis; overflow: hidden;
+  }
+  .wp-ltable th:first-child { z-index: 3; }
+  .wp-ltable td:first-child { z-index: 1; }
+  .wp-ltable td, .wp-ltable th { padding: 7px; }
+  .wp-charts { grid-template-columns: repeat(auto-fill, minmax(min(100%,330px), 1fr)); }
+  .wp-insp .ws-tabs { overflow-x: auto; }
+  .wp-tools { flex-wrap: wrap; }
+}
+@media (max-width: 480px) {
+  .wp-nav { gap: 4px; }
+  .wp-nav .ws-btn { min-height: 32px; min-width: 32px; }
+  .wp-insp .ws-tab { letter-spacing: 0; padding-inline: 7px; }
+  .wp-insp .wp-head { padding: 6px 10px; }
+  .wp-ltool { max-height: 24dvh; overflow-y: auto; }
+  .wp-ltool .ws-select, .wp-ltool .ws-input { max-width: 100%; }
+  .wp-over { padding: 8px; }
+}

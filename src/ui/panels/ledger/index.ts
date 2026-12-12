@@ -44,6 +44,7 @@ const PAGE = 100;
 export class Ledger {
   private root: HTMLElement;
   private tabsEl: HTMLElement;
+  private chooser: HTMLSelectElement;
   private toolbar: HTMLElement;
   private content: HTMLElement;
   private tab = 'realms';
@@ -73,9 +74,12 @@ export class Ledger {
   ) {
     this.root = h('div', { class: 'wp-ledger' });
     this.tabsEl = h('div', { class: 'ws-tabs wp-ltabs' });
+    this.chooser = h('select', { class: 'ws-select wp-choose-tab', attrs: { 'aria-label': 'Ledger section' } },
+      TABS.map(id => h('option', { text: LABELS[id], attrs: { value: id } })));
+    this.chooser.addEventListener('change', () => this.activate(this.chooser.value));
     this.toolbar = h('div', { class: 'wp-ltool' });
     this.content = h('div', { class: 'wp-lcontent ws-scroll' });
-    this.root.append(this.tabsEl, this.toolbar, this.content);
+    this.root.append(this.tabsEl, this.chooser, this.toolbar, this.content);
     slot.appendChild(this.root);
     const down = (): void => {
       this.pointerDown = performance.now();
@@ -135,6 +139,7 @@ export class Ledger {
 
   private activate(id: string): void {
     this.tab = id;
+    this.chooser.value = id;
     this.buildTabs();
     this.toolbar.textContent = '';
     const t = this.tabs.get(id)!;
@@ -142,7 +147,7 @@ export class Ledger {
     if (tb) this.toolbar.appendChild(tb);
     this.toolbar.style.display = tb ? '' : 'none';
     this.lastHtml = '';
-    this.content.scrollTop = 0;
+    this.content.scrollTop = this.content.scrollLeft = 0;
     this.refresh(true);
   }
 
@@ -152,7 +157,7 @@ export class Ledger {
 
   refresh(force = false): void {
     if (!force && ((this.pointerDown && performance.now() - this.pointerDown < 1500) || !this.visible())) return;
-    if (force && !this.visible() && this.content.childElementCount) return;
+    if (force && !this.visible()) return;
     const t = this.tabs.get(this.tab);
     if (!t) return;
     let next: HTMLElement;
@@ -192,7 +197,7 @@ export class Ledger {
       this.limit[tab] = 0;
       this.refresh(true);
     });
-    el.addEventListener('keydown', (e) => e.stopPropagation());
+    el.addEventListener('keydown', (e) => { if (e.key !== 'Escape' && e.key !== 'Tab') e.stopPropagation(); });
     return el;
   }
   private more(tab: string, shown: number, total: number): HTMLElement | null {
@@ -496,7 +501,7 @@ export class Ledger {
           const el = h('input', { class: 'ws-input wp-year', attrs: { type: 'number', placeholder: ph, min: '1' } }) as HTMLInputElement;
           el.value = this[key];
           el.addEventListener('input', () => { this[key] = el.value; this.histPage = 0; this.refresh(true); });
-          el.addEventListener('keydown', (e) => e.stopPropagation());
+          el.addEventListener('keydown', (e) => { if (e.key !== 'Escape' && e.key !== 'Tab') e.stopPropagation(); });
           return el;
         };
         return h('div', { class: 'wp-tools' }, q, cat, imp, yr('histFrom', 'from Y'), yr('histTo', 'to Y'));

@@ -727,6 +727,9 @@ export interface Regiment {
 
 /** A flight of missiles, for the renderer to draw as arrow arcs. */
 export interface Volley {
+  /** Formation identities for playback. Absent in older saves. */
+  fromId?: Id;
+  toId?: Id;
   fromX: number;
   fromY: number;
   toX: number;
@@ -854,6 +857,8 @@ export interface GameEvents {
   warDeclared: { warId: Id };
   warEnded: { warId: Id; result: WarResult };
   /** A tactical battle begins (armies are deploying). UI offers to watch it. */
+  /** Synchronous view of a completed sub-step. Observers must copy anything they retain. */
+  battleStep: Battle;
   battleStarted: { battleId: Id; x: number; y: number };
   /** A tactical battle is decided; world.battles keeps it a few more days for the result display. */
   battleEnded: { battleId: Id; winnerRealmId: Id; loserRealmId: Id };

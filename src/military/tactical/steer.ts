@@ -3,6 +3,7 @@
 import type { Rng } from '../../core/rng';
 import type { Battle, Regiment, World } from '../../core/types';
 import { clamp } from '../../core/util';
+import { bankWaypoint, dryPath } from './route';
 import { overlapNorm } from './deploy';
 import { moveFactor, standable, turnToward } from './field';
 import { effectiveRange, type Contact } from './resolve';
@@ -60,7 +61,7 @@ export const isFlier = (r: Regiment): boolean => statsOf(r).mobility === 'air';
 export const dist = (a: { x: number; y: number }, b: { x: number; y: number }): number => Math.hypot(a.x - b.x, a.y - b.y);
 
 /** Try to step toward (tx, ty); slides around obstacles. Returns the distance moved. */
-export function moveTo(S: Ctx, r: Regiment, tx: number, ty: number, spMul: number, stop = 0, faceRate = 0.4): number {
+export function moveTo(S: Pick<Ctx, 'w' | 'b' | 'be' | 'bySide' | 'ranged'>, r: Regiment, tx: number, ty: number, spMul: number, stop = 0, faceRate = 0.4): number {
   const e = rext(S.be, r);
   const k = statsOf(r);
   const dx = tx - r.x;
@@ -71,8 +72,34 @@ export function moveTo(S: Ctx, r: Regiment, tx: number, ty: number, spMul: numbe
   }
   const router = isRouting(r);
   const speed = k.speed * spMul * Math.pow(S.be.pace ?? 1, 0.6) * moveFactor(S.w, r.x, r.y, k.mobility) * (1 - 0.25 * (r.fatigue / 100));
-  const len = Math.min(speed, d - stop);
-  const base = Math.atan2(dy, dx);
+  let len = Math.min(speed, d - stop);
+  let base = Math.atan2(dy, dx);
+  if (!router && k.mobility !== 'air') {
+    // A shoreline can be concave. Keep following the same connected path even
+    // if it initially leads away from the target. Reconsider it when the goal moves.
+    let via = e.detour;
+    let continueRoute = false;
+    if (via) {
+      const changed = (tx - via.goalX) ** 2 + (ty - via.goalY) ** 2 > 1.44;
+      const clear = dryPath(S.w, r.x, r.y, tx, ty);
+      const arrived = (via.x - r.x) ** 2 + (via.y - r.y) ** 2 < 0.02;
+      if (changed || clear || arrived || e.stuck > 2 || !dryPath(S.w, r.x, r.y, via.x, via.y)) {
+        // At a bend, plan the next leg immediately. Walking straight back into
+        // a bay before looking for a route again creates an endless loop.
+        continueRoute = !clear && !changed;
+        delete e.detour;
+        via = undefined;
+      }
+    }
+    if (!via && d > 0.6 && (continueRoute || !dryPath(S.w, r.x, r.y, r.x + dx * len / d, r.y + dy * len / d))) {
+      via = bankWaypoint(S.w, S.b, r.x, r.y, tx, ty) ?? undefined;
+      if (via) e.detour = via;
+    }
+    if (via) {
+      base = Math.atan2(via.y - r.y, via.x - r.x);
+      len = Math.min(speed, Math.hypot(via.x - r.x, via.y - r.y));
+    }
+  }
   const ox = r.x;
   const oy = r.y;
   // routers and fliers are not held up; only enemies close enough to matter can block anyone else
@@ -83,13 +110,13 @@ export function moveTo(S: Ctx, r: Regiment, tx: number, ty: number, spMul: numbe
     const ang = base + off;
     const nx = ox + Math.cos(ang) * len;
     const ny = oy + Math.sin(ang) * len;
-    if (!standable(S.w, S.b, nx, ny, 0.98)) continue;
+    if (!standable(S.w, S.b, nx, ny, 0.98) || (k.mobility !== 'air' && !dryPath(S.w, ox, oy, nx, ny))) continue;
     let blocked = false;
     if (blockable) {
       r.x = nx;
       r.y = ny;
       for (const o of enemies) {
-        if (overlapNorm(r, o) < 0.78) {
+        if (overlapNorm(r, o, 0.78) < 0.78) {
           blocked = true;
           break;
         }
@@ -149,10 +176,20 @@ export function cohesion(S: Ctx, r: Regiment, nearD: number): number {
   return 1;
 }
 
+/** A staggered attention window keeps units from turning back and forth
+ * between two equally good choices. An invalid target is always replaced. */
+export function reviewing(b: Battle, r: Regiment): boolean {
+  return ((b.step + r.id) & 3) === 0;
+}
+
 /** Choose who to shoot at (and mark the target); null if nothing in range. */
 export function pickShot(S: Ctx, r: Regiment, e: RegExt): Regiment | null {
   const range = effectiveRange(r, e, S.be);
   const cur = byId(S, r.targetId);
+  if (cur && live(cur) && !isRouting(cur) && !reviewing(S.b, r)) {
+    const d = dist(r, cur);
+    if (d <= range && d >= 0.25) return cur;
+  }
   const k = S.ranged ? statsOf(r) : null;
   const modern = (r.age ?? 0) > 0;
   let best: Regiment | null = null;

@@ -168,7 +168,7 @@ cells.forEach((cell, i) => {
   renderer.setScissor(cx, glY, cellW, cellH);
   renderer.clear();
   const geo = lib.get({ kind: cell.kind, style: cell.style, level: cell.level, variant: cell.variant, age: cell.age });
-  const tris = geo.getAttribute('position').count / 3;
+  const tris = (geo.index?.count ?? geo.getAttribute('position').count) / 3;
   if (tris > maxTris) { maxTris = tris; maxName = cell.label; }
   const mat = makeMat(cell.tint);
   mats.push(mat);

@@ -20,26 +20,35 @@ export interface Contact {
 
 /** Gap between the footprints of two regiments (negative = overlapping), via separating axes. */
 export function rectGap(a: Regiment, b: Regiment): number {
-  const ca = Math.cos(a.facing);
-  const sa = Math.sin(a.facing);
-  const cb = Math.cos(b.facing);
-  const sb = Math.sin(b.facing);
-  const ha = [depthFor(a.kind, a.men, a.age) / 2, a.frontage / 2];
-  const hb = [depthFor(b.kind, b.men, b.age) / 2, b.frontage / 2];
-  const dx = b.x - a.x;
-  const dy = b.y - a.y;
-  const axes: [number, number][] = [
-    [ca, sa],
-    [-sa, ca],
-    [cb, sb],
-    [-sb, cb],
-  ];
-  let gap = -Infinity;
-  for (const [ux, uy] of axes) {
-    const ea = Math.abs(ca * ux + sa * uy) * ha[0] + Math.abs(-sa * ux + ca * uy) * ha[1];
-    const eb = Math.abs(cb * ux + sb * uy) * hb[0] + Math.abs(-sb * ux + cb * uy) * hb[1];
-    const s = Math.abs(dx * ux + dy * uy) - ea - eb;
-    if (s > gap) gap = s;
+  return footprintGap(a, b, Infinity);
+}
+
+/** The four axes have only two distinct cross-projections. Keep the full precision of the
+ * self-projections so ties in saved simulations resolve as before. Contact checks can exit early. */
+export function footprintGap(a: Regiment, b: Regiment, cutoff: number, axis?: { x: number; y: number }): number {
+  const ca = Math.cos(a.facing), sa = Math.sin(a.facing);
+  const cb = Math.cos(b.facing), sb = Math.sin(b.facing);
+  const da = depthFor(a.kind, a.men, a.age) / 2, fa = a.frontage / 2;
+  const db = depthFor(b.kind, b.men, b.age) / 2, fb = b.frontage / 2;
+  const dx = b.x - a.x, dy = b.y - a.y;
+  const dot = Math.abs(ca * cb + sa * sb);
+  const cross = Math.abs(ca * sb - sa * cb);
+  const aa = ca * ca + sa * sa;
+  const g0 = Math.abs(dx * ca + dy * sa) - aa * da - (dot * db + cross * fb);
+  if (g0 > cutoff) return g0;
+  const g1 = Math.abs(-dx * sa + dy * ca) - aa * fa - (cross * db + dot * fb);
+  if (g1 > cutoff) return g1;
+  const bb = cb * cb + sb * sb;
+  const g2 = Math.abs(dx * cb + dy * sb) - (dot * da + cross * fa) - bb * db;
+  const g3 = Math.abs(-dx * sb + dy * cb) - (cross * da + dot * fa) - bb * fb;
+  const gap = Math.max(g0, g1, g2, g3);
+  if (axis && gap < cutoff) {
+    // Minimum translation axis, oriented from a toward b. It is stable even for identical centres.
+    const x = gap === g0 ? ca : gap === g1 ? -sa : gap === g2 ? cb : -sb;
+    const y = gap === g0 ? sa : gap === g1 ? ca : gap === g2 ? sb : cb;
+    const sign = dx * x + dy * y < 0 ? -1 : 1;
+    axis.x = x * sign;
+    axis.y = y * sign;
   }
   return gap;
 }
@@ -65,8 +74,13 @@ export function frontOverlap(a: Regiment, b: Regiment): number {
 }
 
 export function contactOf(a: Regiment, b: Regiment): Contact | null {
-  const gap = rectGap(a, b);
-  if (gap > T.CONTACT_GAP) return null;
+  // A little release tolerance keeps a pair in contact through a small turn or recoil.
+  const engaged = (a.state === 'melee' && a.targetId === b.id) || (b.state === 'melee' && b.targetId === a.id);
+  // In the later ages, formations at a distance continue their ranged exchange.
+  const ranged = (a.age ?? 0) > 0 && (b.age ?? 0) > 0;
+  const reach = ranged ? (engaged ? 0.1 : 0.055) : T.CONTACT_GAP + (engaged ? 0.085 : 0);
+  const gap = footprintGap(a, b, reach);
+  if (gap > reach) return null;
   return { a, b, gap, ovA: frontOverlap(a, b), ovB: frontOverlap(b, a) };
 }
 

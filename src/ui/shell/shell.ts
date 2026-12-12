@@ -157,6 +157,7 @@ export function createShell(hud: Hud, toasts: Toasts, tips: Tooltips): UiShell {
     openLedger: (tab) => hud.ledger.open(tab),
     tooltip: (el, content) => tips.attach(el, content),
     watchBattle: (id) => hud.battles?.watch(id),
+    followRegiment: (id) => hud.battles?.track(id),
     stopWatching: () => hud.battles?.stop(),
     watchingBattle: () => hud.battles?.watching() ?? null,
   };

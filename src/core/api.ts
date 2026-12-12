@@ -9,6 +9,7 @@ import type { EventBus } from './events';
 import type { TerrainData } from './terrain';
 import type {
   Army,
+  Battle,
   CasusBelli,
   Character,
   CharacterRole,
@@ -64,6 +65,8 @@ export interface Apis {
 }
 
 export interface Ctx {
+  /** Insertion-ordered monthly work for this day, shared by society, cultures and faiths. */
+  settlementsDue(): Iterable<Settlement>;
   world: World;
   /** Seeded RNG whose state is saved with the world. ALL simulation randomness must use it. */
   rng: Rng;
@@ -510,21 +513,75 @@ export interface PowersApi {
 
 export type MapMode = 'terrain' | 'political' | 'culture' | 'religion' | 'population' | 'unrest';
 
+/** A rectangle in CSS pixels relative to the map. */
+export interface MapRect {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+
+/** Position within the recorded part of a watched battle, in tactical steps. */
+export interface BattleTimeline {
+  position: number;
+  last: number;
+  replaying: boolean;
+}
+
+/** Relative replay position just before this day's first recorded action. */
+export interface BattleReviewDay {
+  day: number;
+  position: number;
+  losses: [number, number];
+}
+
 export interface CameraState {
   x: number; // focused tile coords (float)
   y: number;
   zoom: number;
   rotation: number; // quarter turns 0..3
+  elevation?: number; // focus plane after free panning
 }
 
+export interface RenderSettings {
+  quality: 'fast' | 'balanced' | 'fine';
+  motion: boolean;
+  labels: boolean;
+  shadows: boolean;
+}
+
+export type ViewAction = 'home' | 'left' | 'right' | 'in' | 'out';
+
 export interface RendererApi {
+  configure(settings: RenderSettings): void;
+  /** Keep projected names clear of open HUD panels. */
+  setLabelObstacles(bounds: readonly MapRect[]): void;
+  /** Coordinate camera input with modal UI and armed tools. */
+  setInput(options: { blocked?: boolean; painting?: boolean }): void;
+  navigate(action: ViewAction): void;
+  /** Viewport corners on the camera's focus plane for the minimap. */
+  viewCorners(): TilePos[];
   /** Create the canvas inside `container` and start listening to camera input on it. */
   mount(container: HTMLElement): void;
   /** Draw one frame. `dt` = real seconds since last frame. Reads ctx.world directly. */
-  render(dt: number): void;
+  render(dt: number, daysPerSecond?: number): void;
+  /** Keep a reviewable history of the selected battle until Watch closes. */
+  watchBattle(id: Id | null): void;
+  /** Prioritise the selected formation over other on-map labels. */
+  highlightRegiment(id: Id | null): void;
+  /** Hit-test a map battle, or the watched field when the ID is omitted. */
+  pickRegiment(clientX: number, clientY: number, battleId?: Id): Id | null;
+  battleView(id: Id): Battle | undefined;
+  /** Available while reviewing a completed battle, until Watch mode closes. */
+  battleTimeline(): BattleTimeline | null;
+  /** Group only the observed portion of the battle, including partial days. */
+  battleReview(): BattleReviewDay[];
+  seekBattle(position: number): void;
+  /** Returns true if the camera was moved. */
+  focusBattle(b: Battle, bounds: MapRect, fit: boolean, regiment?: Id | null): boolean;
   resize(): void;
   /** Tile under a client-space point (accounts for terrain height), or null if off-map. */
-  pickTile(clientX: number, clientY: number): TilePos | null;
+  pickTile(clientX: number, clientY: number, buildings?: boolean): TilePos | null;
   setMapMode(mode: MapMode): void;
   getMapMode(): MapMode;
   /** Brush/hover cursor: highlights tiles within `radius` of the tile; null hides it. */

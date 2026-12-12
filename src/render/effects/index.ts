@@ -20,6 +20,7 @@ export interface BattleFx {
   puff(x: number, z: number, gy: number, kind: 'spark' | 'dust' | 'kick'): void;
   /** Fraction of the particle pool in use (callers rate-limit on it). */
   load(): number;
+  clearTransient(): void;
 }
 
 export function createEffectsLayer(): EffectsLayer & BattleFx {
@@ -79,6 +80,11 @@ export function createEffectsLayer(): EffectsLayer & BattleFx {
       }
     },
     load: () => P.load,
+    clearTransient() {
+      fxs.length = 0;
+      P.clear();
+      shakeOut = impulse = rumbleAcc = flashV = 0;
+    },
 
 
     spawn(effect: EffectSpec): void {

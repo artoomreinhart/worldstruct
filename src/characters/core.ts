@@ -16,7 +16,7 @@ import type {
 import { addMod, ageOf, clamp, yearOf } from '../core/util';
 import { DEATH_TEXT, fallbackDynastyName, fallbackName, makeMotto, roman } from './names';
 import { finalEpithet } from './events';
-import { invalidateCourts, realmOf, st, type M } from './state';
+import { trackLiving, untrackLiving, invalidateCourts, realmOf, st, type M } from './state';
 import {
   CONGENITAL_IDS,
   EDUCATION_IDS,
@@ -340,9 +340,8 @@ export function createCharacter(m: M, opts: CreateCharacterOpts): Character {
 
   // register
   world.characters.set(id, c);
-  m.living.add(id);
+  trackLiving(m, id);
   m.seenSize = world.characters.size;
-  invalidateCourts(m);
   if (dynastyId !== null) {
     const dyn = world.dynasties.get(dynastyId);
     if (dyn && !dyn.memberIds.includes(id)) dyn.memberIds.push(id);
@@ -423,7 +422,10 @@ export function addOpinion(m: M, aId: Id, bId: Id, delta: number): void {
   const a = getChar(m, aId);
   if (!a || aId === bId || !m.world.characters.has(bId)) return;
   let r = a.relations[bId];
-  if (!r) r = a.relations[bId] = { opinion: 0, kind: 'none' };
+  if (!r) {
+    r = a.relations[bId] = { opinion: 0, kind: 'none' };
+    m.relationKeys.delete(a);
+  }
   r.opinion = clamp(r.opinion + delta, -100, 100);
   m.opCache.delete(aId * 67108864 + bId);
 }
@@ -432,7 +434,10 @@ export function setKind(m: M, aId: Id, bId: Id, kind: 'none' | 'friend' | 'rival
   const a = getChar(m, aId);
   if (!a || !m.world.characters.has(bId)) return;
   let r = a.relations[bId];
-  if (!r) r = a.relations[bId] = { opinion: 0, kind: 'none' };
+  if (!r) {
+    r = a.relations[bId] = { opinion: 0, kind: 'none' };
+    m.relationKeys.delete(a);
+  }
   r.kind = kind;
   m.opCache.delete(aId * 67108864 + bId);
 }
@@ -550,8 +555,7 @@ export function kill(m: M, id: Id, cause: DeathCause, killerId: Id | null = null
   c.armyId = null;
   c.scheme = null;
   delete c.ext.preg;
-  m.living.delete(id);
-  invalidateCourts(m);
+  untrackLiving(m, id);
   const age = ageYears(m, c);
   addBio(m, id, `${DEATH_TEXT[cause] ?? 'dies'} at the age of ${age}`.replace(/^./, (ch) => ch.toUpperCase()) + '.');
   const s = st(m);

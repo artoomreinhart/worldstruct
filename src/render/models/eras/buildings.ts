@@ -10,6 +10,7 @@ import { INFORMATION } from './buildingsInfo';
 import type { EraSet, VehicleSet } from './buildingsKit';
 import { MODERN } from './buildingsModern';
 import { STELLAR } from './buildingsStellar';
+import { terrace } from './terraces';
 import { VEHICLES } from './vehicles';
 
 /** Indexed by tech age - 1 (Industrial .. Stellar). */
@@ -19,7 +20,8 @@ export const ERA_BUILDING_GENS: Partial<Record<ModelKind, Gen>> = {};
 
 function register<K extends ModelKind>(sets: Record<K, Gen>[]): void {
   for (const kind of Object.keys(sets[0]) as K[]) {
-    ERA_BUILDING_GENS[kind] = (b, a) => sets[Math.max(0, Math.min(sets.length - 1, (a.age ?? 1) - 1))][kind](b, a);
+    ERA_BUILDING_GENS[kind] = (b, a) => kind === 'house' && a.variant >= 2 ? terrace(b, a)
+      : sets[Math.max(0, Math.min(sets.length - 1, (a.age ?? 1) - 1))][kind](b, a);
   }
 }
 

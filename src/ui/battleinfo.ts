@@ -29,9 +29,12 @@ export const STATE_LABEL: Record<RegimentState, string> = {
   gone: 'gone',
 };
 
-export function activeBattles(w: World): Battle[] {
+export function activeBattles(w: World, view?: (id: Id) => Battle | undefined): Battle[] {
   const out: Battle[] = [];
-  for (const b of w.battles.values()) if (b.endTick === null && b.winner === null) out.push(b);
+  for (const raw of w.battles.values()) {
+    const b = view?.(raw.id) ?? raw;
+    if (b.endTick === null && b.winner === null) out.push(b);
+  }
   return out;
 }
 
@@ -57,10 +60,19 @@ export function totalMen(b: Battle): number {
   return sideMen(b, 0) + sideMen(b, 1);
 }
 
+/** A formation can leave the field with survivors. They no longer fight, but they
+ * return to their army and must not count towards casualties or the result grade. */
+export function sideWithdrawn(b: Battle, side: 0 | 1): number {
+  let count = 0;
+  for (const r of b.regiments) if (r.side === side && r.state === 'gone') count += Math.max(0, r.men);
+  return count;
+}
+
 export function sideLosses(b: Battle, side: 0 | 1): number {
-  const l = b.sides?.[side]?.losses ?? 0;
-  const computed = Math.max(0, sideStart(b, side) - sideMen(b, side));
-  return Math.max(l, computed);
+  const reported = b.sides[side].losses ?? 0;
+  const start = sideStart(b, side);
+  const remaining = sideMen(b, side) + sideWithdrawn(b, side);
+  return Math.min(start, Math.max(0, reported, start - remaining));
 }
 
 /** Men-weighted average morale of the regiments still on the field (0 if none). */
@@ -73,10 +85,6 @@ export function sideMorale(b: Battle, side: 0 | 1): number {
     n += r.men;
   }
   return n > 0 ? m / n : 0;
-}
-
-export function battleDay(w: World, b: Battle): number {
-  return Math.max(1, Math.floor(((b.endTick ?? w.tick) - b.startTick)) + 1);
 }
 
 export function phaseCaption(b: Battle, winnerName?: string): string {

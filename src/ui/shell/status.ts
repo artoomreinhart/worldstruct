@@ -1,6 +1,6 @@
 // Small status strip (bottom right): hover readout + fps/tps.
 
-import { Biome, BIOME_NAMES, STRUCTURE_NAMES, TIER_NAMES } from '../../core/constants';
+import { Biome, BIOME_NAMES, RESOURCE_NAMES, SEA_LEVEL, STRUCTURE_NAMES, TIER_NAMES } from '../../core/constants';
 import { formatLatLon, tileAddress, tileToLatLon, type VoxelData } from '../../core/terrain';
 import { h } from '../dom';
 import type { Hud } from './env';
@@ -29,7 +29,9 @@ export function createStatus(hud: Hud): Status {
   return {
     update(dt) {
       const tile = tools.hover();
-      const k = tile ? `${tile.x},${tile.y}` : '';
+      const index = tile ? tile.y * world.width + tile.x : -1;
+      const k = tile ? [index, world.height[index], world.biome[index], world.owner[index], world.structure[index],
+        world.structureVariant[index], world.resource[index], world.fire[index]].join('/') : '';
       if (k !== key) {
         key = k;
         if (!tile) {
@@ -50,6 +52,13 @@ export function createStatus(hud: Hud): Status {
             if (address) text += ` · ${address}`;
             text += ` · ${formatLatLon(geo, local ? 5 : 1)}`;
           }
+          if (!vox && (!geo || world.geo?.kind !== 'local' || world.owner[i] >= 0)) {
+            const st = world.structure[i];
+            if (st) text += ' · ' + STRUCTURE_NAMES[st] + ' Lv ' + (world.structureVariant[i] + 1);
+            else if (world.resource[i]) text += ' · ' + RESOURCE_NAMES[world.resource[i]];
+            else if (!geo) text += ' · Elev. ' + (world.height[i] - SEA_LEVEL);
+            if (world.fire[i]) text += ' · Burning';
+          }
           const sid = world.owner[i];
           const s = sid >= 0 ? world.settlements.get(sid) : undefined;
           if (s) {
@@ -60,7 +69,7 @@ export function createStatus(hud: Hud): Status {
         }
       }
       t += dt;
-      if (t > 0.5) {
+      if (t > 0.5 && hud.root.classList.contains('with-performance')) {
         t = 0;
         const p = app.perf();
         perfEl.textContent = `${Math.round(p.fps)} fps · ${Math.round(p.tps)} tps`;

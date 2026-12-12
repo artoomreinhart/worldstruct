@@ -1,5 +1,6 @@
 // Generic save/load: World is plain data + Maps + Sets + typed arrays, tagged during JSON encoding.
 
+import type { CameraState, MapMode } from './api';
 import { MAX_HEIGHT, MOUNTAIN_LEVEL, SEA_LEVEL, SNOW_LEVEL } from './constants';
 import { markAllDirty } from './grid';
 import type { World } from './types';
@@ -31,15 +32,17 @@ function fromB64(b64: string): Uint8Array {
 
 /** Run-length encode bytes as (count, value) pairs — tile layers compress extremely well. */
 function rle(bytes: Uint8Array): Uint8Array {
-  const out: number[] = [];
+  const out = new Uint8Array(bytes.length * 2);
+  let offset = 0;
   for (let i = 0; i < bytes.length; ) {
     const v = bytes[i];
     let n = 1;
     while (n < 255 && i + n < bytes.length && bytes[i + n] === v) n++;
-    out.push(n, v);
+    out[offset++] = n;
+    out[offset++] = v;
     i += n;
   }
-  return Uint8Array.from(out);
+  return out.subarray(0, offset);
 }
 
 function unrle(data: Uint8Array, length: number): Uint8Array {
@@ -96,6 +99,10 @@ export function deserializeWorld(json: string): World {
     }
     return value;
   }) as World;
+  return restore(world);
+}
+
+function restore(world: World): World {
   if (world.saveVersion === 1) upgradeHeights(world);
   if (world.saveVersion !== SAVE_VERSION) throw new Error(`Unsupported save version ${world.saveVersion}`);
   world.battles ??= new Map(); // saves from before tactical battles
@@ -109,11 +116,21 @@ export function deserializeWorld(json: string): World {
 const DB_NAME = 'worldstruct';
 const STORE = 'saves';
 
+const BY_DATE = 'byDate';
+
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, 1);
-    req.onupgradeneeded = () => req.result.createObjectStore(STORE);
-    req.onsuccess = () => resolve(req.result);
+    const req = indexedDB.open(DB_NAME, 2);
+    req.onupgradeneeded = e => {
+      const saves = e.oldVersion === 0 ? req.result.createObjectStore(STORE) : req.transaction!.objectStore(STORE);
+      // An index automatically includes old JSON saves. Its keys alone are enough to draw the menu.
+      if (!saves.indexNames.contains(BY_DATE)) saves.createIndex(BY_DATE, ['meta.savedAt', 'meta.year', 'meta.name', 'meta.slot']);
+    };
+    req.onsuccess = () => {
+      const db = req.result;
+      db.onversionchange = () => db.close();
+      resolve(db);
+    };
     req.onerror = () => reject(req.error);
   });
 }
@@ -125,47 +142,70 @@ export interface SaveMeta {
   savedAt: number;
 }
 
-export async function saveToSlot(slot: string, world: World): Promise<void> {
+export interface SavedView {
+  camera: CameraState;
+  mode: MapMode;
+}
+
+interface SlotRecord {
+  meta: SaveMeta;
+  data: string | World;
+  view?: SavedView;
+}
+
+async function transact<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore, done: (value: T) => void) => void): Promise<T> {
   const db = await openDb();
-  const meta: SaveMeta = { slot, name: world.name, year: Math.floor(world.tick / 360) + 1, savedAt: Date.now() };
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(STORE, 'readwrite');
-    tx.objectStore(STORE).put({ meta, data: serializeWorld(world) }, slot);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
+  try {
+    return await new Promise<T>((resolve, reject) => {
+      const tx = db.transaction(STORE, mode);
+      let result: T;
+      tx.oncomplete = () => resolve(result);
+      tx.onabort = () => reject(tx.error ?? new Error('Save transaction aborted'));
+      run(tx.objectStore(STORE), value => { result = value; });
+    });
+  } finally {
+    db.close();
+  }
+}
+
+export async function saveToSlot(slot: string, world: World, view?: SavedView): Promise<void> {
+  await transact<void>('readwrite', store => {
+    const meta: SaveMeta = { slot, name: world.name, year: Math.floor(world.tick / 360) + 1, savedAt: Date.now() };
+    // IndexedDB clones synchronously at put(), preserving arrays, Maps, Sets and Infinity.
+    // Avoid allocating an additional RLE / base64 / JSON copy of an entire planet on the UI thread.
+    const rec: SlotRecord = { meta, data: { ...world, dirtyChunks: new Set<number>() }, view };
+    store.put(rec, slot);
   });
-  db.close();
+}
+
+export async function readSlot(slot: string): Promise<{ world: World; view?: SavedView } | null> {
+  const rec = await transact<SlotRecord | undefined>('readonly', (store, done) => {
+    const req = store.get(slot);
+    req.onsuccess = () => done(req.result);
+  });
+  if (!rec) return null;
+  const world = typeof rec.data === 'string' ? deserializeWorld(rec.data) : restore(rec.data);
+  return { world, view: rec.view };
 }
 
 export async function loadFromSlot(slot: string): Promise<World | null> {
-  const db = await openDb();
-  const rec = await new Promise<any>((resolve, reject) => {
-    const req = db.transaction(STORE, 'readonly').objectStore(STORE).get(slot);
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
-  db.close();
-  return rec ? deserializeWorld(rec.data) : null;
+  return (await readSlot(slot))?.world ?? null;
 }
 
 export async function listSaves(): Promise<SaveMeta[]> {
-  const db = await openDb();
-  const recs = await new Promise<any[]>((resolve, reject) => {
-    const req = db.transaction(STORE, 'readonly').objectStore(STORE).getAll();
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+  return transact<SaveMeta[]>('readonly', (store, done) => {
+    const saves: SaveMeta[] = [];
+    const req = store.index(BY_DATE).openKeyCursor(null, 'prev');
+    req.onsuccess = () => {
+      const cursor = req.result;
+      if (!cursor) return done(saves);
+      const [savedAt, year, name, slot] = cursor.key as [number, number, string, string];
+      saves.push({ savedAt, year, name, slot });
+      cursor.continue();
+    };
   });
-  db.close();
-  return recs.map((r) => r.meta as SaveMeta).sort((a, b) => b.savedAt - a.savedAt);
 }
 
 export async function deleteSave(slot: string): Promise<void> {
-  const db = await openDb();
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(STORE, 'readwrite');
-    tx.objectStore(STORE).delete(slot);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
-  db.close();
+  await transact<void>('readwrite', store => { store.delete(slot); });
 }

@@ -1,6 +1,7 @@
 // Battlefield placement: choosing the centre, deploying battle lines, reinforcement entry.
 
 import { Biome } from '../../core/constants';
+import { dryPath } from './route';
 import type { Battle, Regiment, World } from '../../core/types';
 import { clamp } from '../../core/util';
 import { depthFor, frontageFor, isLandAt, nearestStandable, standable } from './field';
@@ -140,7 +141,7 @@ function relax(w: World, b: Battle, regs: Regiment[], be: BattleExt): void {
       for (let j = i + 1; j < regs.length; j++) {
         const a = regs[i];
         const c = regs[j];
-        const n = overlapNorm(a, c);
+        const n = overlapNorm(a, c, 0.92);
         if (n >= 0.92) continue;
         let dx = c.x - a.x;
         let dy = c.y - a.y;
@@ -172,12 +173,16 @@ function relax(w: World, b: Battle, regs: Regiment[], be: BattleExt): void {
 }
 
 /** Normalised overlap measure of two regiment footprints (< 1 = overlapping). */
-export function overlapNorm(a: Regiment, c: Regiment): number {
+export function overlapNorm(a: Regiment, c: Regiment, cutoff = Infinity): number {
   if (Math.abs(c.x - a.x) > 3.2 || Math.abs(c.y - a.y) > 3.2) return 9;
   const ex = (depthFor(a.kind, a.men, a.age) + depthFor(c.kind, c.men, c.age)) / 2 + 0.1;
   const ey = (a.frontage + c.frontage) / 2 + 0.08;
   const dx = c.x - a.x;
   const dy = c.y - a.y;
+  // An ellipse cannot reach beyond its longer radius, at any angle. The caller only needs the
+  // exact score below its cutoff, so most pairs require no trigonometry or square roots.
+  const bound = Math.max(ex, ey) * cutoff;
+  if (dx * dx + dy * dy > bound * bound + 1e-10) return 9;
   const ca = Math.cos(a.facing);
   const sa = Math.sin(a.facing);
   const n1 = Math.hypot((dx * ca + dy * sa) / ex, (-dx * sa + dy * ca) / ey);
@@ -221,7 +226,7 @@ export function deployField(w: World, b: Battle, be: BattleExt, sides: [Regiment
     const back = r.side === 0 ? -1 : 1;
     const sx = e.hx + ax * back * 0.9;
     const sy = e.hy + ay * back * 0.9;
-    const p = standable(w, b, sx, sy, 0.99) ? { x: sx, y: sy } : { x: e.hx, y: e.hy };
+    const p = standable(w, b, sx, sy, 0.99) && dryPath(w, sx, sy, e.hx, e.hy) ? { x: sx, y: sy } : { x: e.hx, y: e.hy };
     r.x = p.x;
     r.y = p.y;
     r.state = 'deploying';
@@ -265,7 +270,7 @@ export function deployAssault(w: World, b: Battle, be: BattleExt, att: Regiment[
     const e = rext(be, r);
     const sx = e.hx + ax * 0.9;
     const sy = e.hy + ay * 0.9;
-    if (standable(w, b, sx, sy, 0.99)) {
+    if (standable(w, b, sx, sy, 0.99) && dryPath(w, sx, sy, e.hx, e.hy)) {
       r.x = sx;
       r.y = sy;
     }

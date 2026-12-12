@@ -26,6 +26,8 @@ export interface ArnisImportOpts {
   climate?: { temperature: number; moisture: number };
   label?: string;
   onProgress?: (text: string) => void;
+  /** Supplies an aerial photo of the area (packed RGB, `width` x `height`, north up), or null if there is none. */
+  photo?: (bounds: { west: number; south: number; east: number; north: number }, width: number, height: number) => Promise<Uint8Array | null>;
 }
 
 export const ARNIS_ATTRIBUTION =
@@ -233,6 +235,16 @@ export async function convertArnisChunks(meta: ArnisMeta, batches: AsyncIterable
   }
   colStart[n] = w / 3;
   const voxels: VoxelData = { palette, surface, ground, colStart, runs: runs.subarray(0, w), kind };
+  if (opts.photo) {
+    // the photo is asked for the exact rectangle the map covers (the world may have been cropped to fit)
+    say('Fetching the aerial photo…');
+    const dLon = (meta.maxGeoLon - meta.minGeoLon) / fullW;
+    const dLat = (meta.maxGeoLat - meta.minGeoLat) / fullH;
+    const west = meta.minGeoLon + (x0 - meta.minMcX) * dLon;
+    const north = meta.maxGeoLat - (z0 - meta.minMcZ) * dLat;
+    const photo = await opts.photo({ west, north, east: west + W * dLon, south: north - H * dLat }, W, H);
+    if (photo && photo.length === n * 3) voxels.photo = photo;
+  }
 
   const t = opts.climate?.temperature ?? 128;
   const m = opts.climate?.moisture ?? 110;

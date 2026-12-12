@@ -62,7 +62,6 @@ export class ChroniclePanel {
     this.impBtn = h('button', { class: 'ws-btn wp-chron-imp', text: 'Notable', on: { click: () => this.toggleImp() } });
     env.shell.tooltip(this.impBtn, 'Toggle between notable events and everything');
     bar.appendChild(this.impBtn);
-    bar.appendChild(h('button', { class: 'ws-btn wp-chron-all', text: 'History', on: { click: () => env.shell.openLedger('history') } }));
     this.feed = h('div', { class: 'wp-feed ws-scroll' });
     this.newBtn = h('button', { class: 'ws-btn wp-newbtn', text: 'v New events', on: { click: () => this.toBottom() } });
     this.newBtn.style.display = 'none';

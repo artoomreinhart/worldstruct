@@ -3,6 +3,7 @@
 import type { Ctx } from './api';
 import type { Game, NewGameOpts } from './game';
 import type { SaveMeta } from './save';
+import type { BattleTrial, TrialSettings } from './trial';
 
 export interface VisitPlaceOpts {
   lat: number;
@@ -40,6 +41,8 @@ export interface App {
    */
   setWatchSpeed(tps: number | null): void;
   getWatchSpeed(): number | null;
+  /** A separate, rewindable fight. Only the browser app hosts a second viewport. */
+  stageBattle?(settings: TrialSettings, container: HTMLElement): BattleTrial;
   /** Tear everything down and start a new world. */
   newGame(opts: NewGameOpts): void;
   save(slot: string): Promise<void>;

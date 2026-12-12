@@ -157,7 +157,11 @@ systems with `ctx.addSystem` and subscribes to `ctx.events`. Order is in `src/mo
   blocks) and drawn by `render/voxels.ts` as its own compact chunk mesh; that renderer also swaps in a
   wider zoom range. A column is `built` (drawn while the tile's structure stands), `growth` (while the
   tile has flora) or a `fixture`, so powers, fire and war remove real buildings and trees. In a block
-  world the renderer draws no tile models, flora, road decals or resource markers.
+  world the renderer draws no tile models, flora, road decals or resource markers. Where an open aerial
+  photo exists (`earth/photo.ts`: USDA NAIP for the lower 48 US states) it is kept as `VoxelData.photo`
+  and read, not pasted on: paving and bare earth it shows on open ground are painted in, and each
+  building's roof takes its real colour. Walls stay as Arnis guessed them. The bridge also turns on
+  Arnis's laser-scan option, which measures roof shapes and trees where scans are published.
   **Tile-data places (the fallback without the Arnis bridge, 4 m and up):** `earth/place.ts` builds from
   OpenStreetMap vector tiles and elevation tiles. Such a place carries two views of its town. For the simulation:
   `structure` / `road` tile layers, which core passes to `society.placeScenery` — ownerless buildings and

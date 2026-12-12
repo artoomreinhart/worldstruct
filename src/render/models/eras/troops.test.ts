@@ -50,7 +50,7 @@ function build(kind: ModelKind, age: number, variant: number): Built {
     }
   }
   return {
-    verts: pos.count,
+    verts: g.index?.count ?? pos.count,
     maxSide: Math.max(Math.abs(box.min.x), Math.abs(box.max.x), Math.abs(box.min.z), Math.abs(box.max.z)),
     minY: box.min.y,
     maxY: box.max.y,
@@ -135,7 +135,7 @@ describe('later-age troop models', () => {
       for (const age of AGES) {
         const g = lib.get({ kind, variant: 0, age });
         expect(g).not.toBe(classic);
-        expect(g.getAttribute('position').count).toBe(build(kind, age, 0).verts);
+        expect(g.index?.count ?? g.getAttribute('position').count).toBe(build(kind, age, 0).verts);
       }
     }
     // classic figures are untouched by the extra corpse variants

@@ -122,9 +122,10 @@ export class Inspector {
       { class: 'wp-nav' },
       h('button', { class: 'ws-btn ws-btn-icon', text: '◀', title: 'Back', attrs: this.idx > 0 ? {} : { disabled: 'true' }, on: { click: () => this.go(-1) } }),
       h('button', { class: 'ws-btn ws-btn-icon', text: '▶', title: 'Forward', attrs: this.idx < this.hist.length - 1 ? {} : { disabled: 'true' }, on: { click: () => this.go(1) } }),
+      h('span', { class: 'ws-label ws-gold', text: 'Inspector' }),
       h('span', { class: 'wp-nav-sp' }),
-      h('button', { class: 'ws-btn ws-btn-icon', text: '⌖', title: 'Focus camera', attrs: this.sel ? {} : { disabled: 'true' }, on: { click: () => this.focusRef() } }),
-      h('button', { class: 'ws-btn ws-btn-icon', text: '✕', title: 'Close', attrs: this.sel ? {} : { disabled: 'true' }, on: { click: () => env.shell.select(null) } }),
+      h('button', { class: 'ws-btn ws-btn-icon', text: 'Focus', title: 'Focus camera (F)', attrs: this.sel ? { 'aria-label': 'Focus selection' } : { disabled: 'true' }, on: { click: () => this.focusRef() } }),
+      h('button', { class: 'ws-btn ws-btn-icon', text: '✕', title: 'Close', attrs: this.sel ? { 'aria-label': 'Close inspector' } : { disabled: 'true' }, on: { click: () => env.shell.select(null) } }),
     );
     wrap.appendChild(nav);
     let res: { key: string; view: View } | null = null;
@@ -164,6 +165,7 @@ export class Inspector {
 
   /** Re-render if something changed. `force` ignores the pointer guard. */
   refresh(force = false): void {
+    if (!force && !this.sel) return;
     if (!force && this.pointerDown && performance.now() - this.pointerDown < 1500) return;
     const next = safe(() => this.build(), null as HTMLElement | null);
     if (!next) return;

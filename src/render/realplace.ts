@@ -23,6 +23,9 @@ export interface QuadSink {
 export interface RealPlace {
   /** Roads are drawn from their real lines: the tile road decals are not wanted. */
   readonly hasRoads: boolean;
+  /** Conservative extra bounds of surveyed buildings whose footprint or roof crosses a chunk. */
+  readonly chunkTops: Float32Array;
+  readonly chunkReach: Float32Array;
   /** True when the tile's structure is shown by a real building, so no tile model is wanted. */
   covers(i: number): boolean;
   /** Add the buildings and roads of chunk (cx, cy) to `sink`. */
@@ -118,6 +121,8 @@ export function createRealPlace(world: World, floorY: (w: World, i: number) => n
 
   // ---- which chunk draws what: a building belongs to the chunk under its middle, a road segment to
   // every chunk it crosses
+  const chunkTops = new Float32Array(chunksX * chunksY);
+  const chunkReach = new Float32Array(chunksX * chunksY);
   const partsOf: number[][] = Array.from({ length: chunksX * chunksY }, () => []);
   const segsOf: number[][] = Array.from({ length: chunksX * chunksY }, () => []); // pairs: line, first vertex
   const clampX = (x: number): number => Math.max(0, Math.min(W - 1, x));
@@ -134,7 +139,13 @@ export function createRealPlace(world: World, floorY: (w: World, i: number) => n
     }
     const cx = clampX(Math.floor(sx / (v1 - v0) / S));
     const cy = clampY(Math.floor(sy / (v1 - v0) / S));
-    partsOf[((cy / CHUNK) | 0) * chunksX + ((cx / CHUNK) | 0)].push(p);
+    const ci = ((cy / CHUNK) | 0) * chunksX + ((cx / CHUNK) | 0);
+    partsOf[ci].push(p);
+    chunkTops[ci] = Math.max(chunkTops[ci], (partTop[p] / 10 + 5) / mpt);
+    for (let v = v0; v < v1; v++) {
+      const reach = Math.max(Math.abs(coords[v * 2] / S - cx), Math.abs(coords[v * 2 + 1] / S - cy));
+      chunkReach[ci] = Math.max(chunkReach[ci], reach);
+    }
   }
   for (let l = 0; l < roadWidth.length; l++) {
     const reach = roadWidth[l] / 10 / mpt + 0.35;
@@ -416,6 +427,7 @@ export function createRealPlace(world: World, floorY: (w: World, i: number) => n
 
   return {
     hasRoads: roadWidth.length > 0,
+    chunkTops, chunkReach,
     covers: (i) => covered[i] === 1,
     build(sink, cx, cy, cleared) {
       const ci = cy * chunksX + cx;

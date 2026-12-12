@@ -9,7 +9,7 @@ function tier(b: VoxelBuilder, x0: number, z0: number, w: number, d: number, y: 
   b.box(x0, y, z0, w, h, d, CREAM);
   postsAll(b, x0, z0, w, d, y, h, RED, 1);
   bandAll(b, x0, z0, w, d, y + h - 1, 1, RED);
-  if (h >= 3) windows(b, x0 + 1, z0 + 1, w - 2, d - 2, y + 1, LATT, { h: Math.min(2, h - 2), skipDoor: door });
+  if (h >= 3) windows(b, x0, z0, w, d, y + 1, LATT, { h: Math.min(2, h - 2), skipDoor: door });
   if (door) frontDoor(b, x0, z0, w, d, y, Math.min(3, h - 1), RED, 2, GOLD);
   const ry = y + h;
   b.box(x0 - big, ry, z0 - big, w + 2 * big, 1, d + 2 * big, ROOF, 0.6);

@@ -46,12 +46,10 @@ export function forEachInRadius(
 
 /** True if any 4-neighbour is water (useful for docks, coasts). */
 export function isCoastal(w: World, x: number, y: number): boolean {
-  for (const [dx, dy] of DIRS4) {
-    const nx = x + dx;
-    const ny = y + dy;
-    if (inBounds(w, nx, ny) && isWater(w, ny * w.width + nx)) return true;
-  }
-  return false;
+  const W = w.width;
+  const i = y * W + x;
+  return (x > 0 && isWater(w, i - 1)) || (x + 1 < W && isWater(w, i + 1)) ||
+    (y > 0 && isWater(w, i - W)) || (y + 1 < w.height_ && isWater(w, i + W));
 }
 
 // ---- dirty tracking (renderer consumes world.dirtyChunks) ----

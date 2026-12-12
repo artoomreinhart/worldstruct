@@ -100,6 +100,11 @@ export interface VoxelData {
   runs: Uint16Array;
   /** What a column is: 0 nothing, 1 built (stands while the tile's structure stands), 2 growth (while the tile has flora), 3 fixture. */
   kind: Uint8Array;
+  /**
+   * The place as an aerial photo sees it: red, green, blue for every tile. Where present the ground, roofs
+   * and treetops take these colours instead of their blocks' (walls keep theirs: a photo from above cannot see them).
+   */
+  photo?: Uint8Array;
 }
 
 const MAGIC = 0x504d5357; // 'WSMP' little-endian

@@ -21,7 +21,7 @@ const slateGable = (b: VoxelBuilder, r: Rect, y: number, ridgeX = r.w >= r.d): n
 function pot(b: VoxelBuilder, x: number, y: number, z: number, h: number, puff = false): void {
   b.box(x, y, z, 1, h, 2, BRICK2);
   b.box(x, y + h, z, 1, 1, 2, SOOT);
-  if (puff) b.box(x, y + h + 2, z, 2, 1, 2, 0xc0bdb8);
+  if (puff) b.smokeAt(x + 0.5, y + h + 1, z + 1);
 }
 
 function gasLamp(b: VoxelBuilder, x: number, z: number, y = 0, h = 4): void {

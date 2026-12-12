@@ -14,13 +14,17 @@ import type { Gen } from './kit';
 import { STRUCT_GENS } from './structures';
 import { FLORA_GENS } from './flora';
 import { MOVER_GENS } from './movers';
+import { ANIMALS, wildBody, wildHead, wildLeg, wildDistant } from './wildlife';
 import { BATTLE_GENS, BATTLE_VARIANTS } from './battle';
 import { ERA_BUILDING_GENS } from './eras/buildings';
 import { ERA_TROOP_GENS } from './eras/troops';
 
 export const ARCH_STYLES: ArchStyle[] = ['timber', 'stone', 'adobe', 'marble', 'pagoda', 'yurt', 'jungle', 'nordic'];
 
-const GENS: Partial<Record<ModelKind, Gen>> = { ...STRUCT_GENS, ...FLORA_GENS, ...MOVER_GENS, ...BATTLE_GENS };
+const GENS: Partial<Record<ModelKind, Gen>> = {
+  ...STRUCT_GENS, ...FLORA_GENS, ...MOVER_GENS, ...BATTLE_GENS,
+  wild_body: wildBody, wild_head: wildHead, wild_leg: wildLeg, wild_distant: wildDistant,
+};
 const ERA_GENS: Partial<Record<ModelKind, Gen>> = { ...ERA_BUILDING_GENS, ...ERA_TROOP_GENS };
 
 /** Kinds whose look depends on the architecture style and level. */
@@ -36,10 +40,11 @@ const LEVELLED = new Set<ModelKind>([
 
 /** Number of distinct shape variants per kind (default 1). */
 const VARIANTS: Partial<Record<ModelKind, number>> = {
-  projectile: 6, house: 2, farm: 3, pasture: 3, monument: 6, tomb: 3, ruin: 3,
+  projectile: 6, house: 4, farm: 3, pasture: 3, monument: 6, tomb: 3, ruin: 3,
   tree_oak: 4, tree_pine: 4, tree_palm: 3, tree_jungle: 3, tree_savanna: 3, tree_dead: 3, cactus: 3, bush: 3, reeds: 3,
   rock: 4, boulder_snow: 3, resource_marker: 16,
   ...BATTLE_VARIANTS,
+  wild_body: ANIMALS.length, wild_head: ANIMALS.length, wild_leg: ANIMALS.length, wild_distant: ANIMALS.length,
   ship: 2, herd: 6, predator: 3, monster: 2, banner: 2, flame: 3,
 };
 
@@ -62,6 +67,7 @@ function fitFootprint(g: THREE.BufferGeometry): THREE.BufferGeometry {
   if (ext > 0.52) {
     const f = 0.5 / ext;
     g.scale(f, f, f);
+    g.userData.vent?.multiplyScalar(f);
     g.computeBoundingBox();
     g.computeBoundingSphere();
   }
@@ -82,19 +88,21 @@ export function createModelLibrary(): ModelLibrary {
       let variant = Number.isFinite(spec?.variant) ? Math.round(spec.variant as number) : 0;
       variant = ((variant % nv) + nv) % nv;
       // normalise irrelevant dimensions so equivalent specs share one geometry
-      const st = STYLED.has(kind) ? style : 'timber';
       const lv = LEVELLED.has(kind) ? level : 0;
       const wanted = Number.isFinite(spec?.age) ? Math.max(0, Math.min(5, Math.round(spec.age as number))) : 0;
       const eraGen = wanted > 0 || kind === 'projectile' ? ERA_GENS[kind] : undefined;
       const age = eraGen ? wanted : 0;
-      const key = `${kind}|${st}|${lv}|${variant}|${age}`;
+      const st = !age && STYLED.has(kind) ? style : 'timber';
+      const period = kind === 'house' && age === 0 && Number.isFinite(spec.era)
+        ? Math.min(5, Math.max(0, Math.round(spec.era!))) : undefined;
+      const key = `${kind}|${st}|${lv}|${variant}|${age}` + (period === undefined ? '' : '|' + period);
       let g = cache.get(key);
       if (!g) {
         try {
           const gen = eraGen ?? GENS[kind];
           if (!gen) throw new Error(`no generator for ${String(kind)}`);
           const b = new VoxelBuilder(16, strHash(key) & 0xffff);
-          gen(b, { style: st, level: lv, variant, age });
+          gen(b, { style: st, level: lv, variant, age, era: period });
           g = fitFootprint(b.build());
         } catch (e) {
           console.error('model build failed', key, e);
@@ -105,5 +113,9 @@ export function createModelLibrary(): ModelLibrary {
       return g;
     },
     variants: variantsOf,
+    dispose() {
+      for (const geometry of cache.values()) geometry.dispose();
+      cache.clear();
+    },
   };
 }

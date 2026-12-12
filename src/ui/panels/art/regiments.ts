@@ -1,6 +1,7 @@
 // Pixel glyphs for regiment kinds and the live tactical minimap of a battlefield.
 
 import { SEA_LEVEL } from '../../../core/constants';
+import { battleColors as sideColors } from '../../../core/battle-colors';
 import type { Battle, Id, Regiment, RegimentKind, World } from '../../../core/types';
 import { hexCss } from '../../../core/util';
 import { cached, Grid, lum, mix, shade } from './grid';
@@ -130,15 +131,7 @@ export function regimentIconUrl(kind: RegimentKind, color: number): string {
   });
 }
 
-/** Colours for the two sides; if the realm colours are too alike, the second side is shifted. */
-export function sideColors(w: World, b: Battle): [number, number] {
-  const a = w.realms.get(b.sides[0].realmId)?.color ?? 0xc8483a;
-  let c = w.realms.get(b.sides[1].realmId)?.color ?? 0x3a6ec8;
-  const d = (x: number, y: number): number =>
-    Math.hypot(((x >> 16) & 255) - ((y >> 16) & 255), ((x >> 8) & 255) - ((y >> 8) & 255), (x & 255) - (y & 255));
-  if (d(a, c) < 70) c = lum(a) > 0.45 ? mix(c, 0x101828, 0.6) : mix(c, 0xffffff, 0.55);
-  return [a, c];
-}
+export { sideColors };
 
 const TERRAIN = new WeakMap<World, Map<Id, { key: string; cv: HTMLCanvasElement }>>();
 
@@ -154,6 +147,7 @@ export class BattleMap {
     private battleId: Id,
     readonly w = 312,
     readonly h = 232,
+    private view?: (id: Id) => Battle | undefined,
   ) {
     this.canvas = document.createElement('canvas');
     this.canvas.width = w;
@@ -214,7 +208,7 @@ export class BattleMap {
   }
 
   draw(): void {
-    const b = this.world.battles.get(this.battleId);
+    const b = this.view?.(this.battleId) ?? this.world.battles.get(this.battleId);
     const g = this.ctx;
     if (!b) return;
     const sc = this.scaleOf(b);

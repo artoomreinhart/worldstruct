@@ -1,14 +1,17 @@
 // Browser entry: owns the current Game, the renderer, the UI and the frame loop.
 
 import type { App, UiHandle, VisitPlaceOpts } from './core/app';
-import { SEA_LEVEL, SPEEDS } from './core/constants';
-import { clampWorldDim, loadGame, newGame, suggestTribes, WORLD_SIZES, type Game, type NewGameOpts } from './core/game';
+import { FrameClock } from './clock';
+import type { BattleTrial } from './core/trial';
+import { stageBattle } from './trial';
+import { launchOptions } from './launch';
+import { DAYS_PER_YEAR, SEA_LEVEL, SPEEDS } from './core/constants';
+import { loadGame, newGame, type Game, type NewGameOpts } from './core/game';
 import { builtinMap } from './core/maps';
-import { deleteSave, listSaves, loadFromSlot, saveToSlot } from './core/save';
+import { deleteSave, listSaves, readSlot, saveToSlot, type SavedView } from './core/save';
 import { latLonToTile, parseTerrainMap, type TerrainData } from './core/terrain';
 import type { RendererApi } from './core/api';
-import { convertArnisWorld, type ArnisMeta } from './earth/arnis';
-import { buildPlace, searchPlaces } from './earth/place';
+import type { ArnisMeta } from './earth/arnis';
 import { SIM_MODULES } from './modules';
 import { createRenderer } from './render';
 import { mountUI } from './ui';
@@ -17,15 +20,17 @@ const viewport = document.getElementById('viewport')!;
 const uiRoot = document.getElementById('ui')!;
 
 let game: Game;
+let trial: BattleTrial | null = null;
 let renderer: RendererApi | null = null;
 let ui: UiHandle | null = null;
 let speed = 1;
 let watchTps: number | null = null;
-let tickDebt = 0;
-let fps = 60;
-let tps = 0;
-let tickCounter = 0;
-let tickWindow = 0;
+const clock = new FrameClock();
+const loading = document.getElementById('loading')!;
+const loadingText = document.getElementById('loading-text')!;
+const loadingAction = document.getElementById('loading-action') as HTMLButtonElement;
+let graphicsLost = false;
+const progress = (message: string): void => { loadingText.textContent = message; };
 
 const randomSeed = (): number => Math.floor(Math.random() * 2 ** 31);
 
@@ -98,6 +103,12 @@ function blockGame(terrain: TerrainData, opts: { tribes?: number; startEra?: num
   );
 }
 
+// Fetch the importers only when visiting or opening a real place.
+async function blockTools() {
+  const [{ convertArnisWorld }, { fetchAerialPhoto }] = await Promise.all([import('./earth/arnis'), import('./earth/photo')]);
+  return { convertArnisWorld, fetchAerialPhoto };
+}
+
 /** A real place built block for block: Arnis generates it on this machine, we convert its world. */
 async function arnisGame(opts: VisitPlaceOpts, onProgress?: (text: string) => void): Promise<Game> {
   const scale = opts.metersPerTile >= 2 ? 0.5 : 1;
@@ -116,7 +127,8 @@ async function arnisGame(opts: VisitPlaceOpts, onProgress?: (text: string) => vo
     if (!file.ok) throw new Error(`Could not read the generated world (${file.status}).`);
     regions.push(new Uint8Array(await file.arrayBuffer()));
   }
-  const terrain = await convertArnisWorld(made.meta, regions, { climate: await climateAt(opts.lat, opts.lon), label: opts.name, onProgress });
+  const { convertArnisWorld, fetchAerialPhoto } = await blockTools();
+  const terrain = await convertArnisWorld(made.meta, regions, { climate: await climateAt(opts.lat, opts.lon), label: opts.name, onProgress, photo: fetchAerialPhoto });
   onProgress?.('Founding the world…');
   await new Promise((r) => setTimeout(r, 30));
   return blockGame(terrain, opts);
@@ -133,7 +145,8 @@ async function importedGame(files: File[], onProgress?: (text: string) => void):
   for (const f of regionFiles) regions.push(new Uint8Array(await f.arrayBuffer()));
   const lat = (meta.minGeoLat + meta.maxGeoLat) / 2;
   const lon = (meta.minGeoLon + meta.maxGeoLon) / 2;
-  const terrain = await convertArnisWorld(meta, regions, { climate: await climateAt(lat, lon), onProgress });
+  const { convertArnisWorld, fetchAerialPhoto } = await blockTools();
+  const terrain = await convertArnisWorld(meta, regions, { climate: await climateAt(lat, lon), onProgress, photo: fetchAerialPhoto });
   onProgress?.('Founding the world…');
   await new Promise((r) => setTimeout(r, 30));
   return blockGame(terrain, {});
@@ -142,7 +155,7 @@ async function importedGame(files: File[], onProgress?: (text: string) => void):
 async function placeGame(opts: VisitPlaceOpts, onProgress?: (text: string) => void): Promise<Game> {
   if (opts.metersPerTile <= 2 && (await placeEngine()) === 'arnis') return arnisGame(opts, onProgress);
   opts = { ...opts, metersPerTile: Math.max(4, opts.metersPerTile) };
-  const climate = await climateAt(opts.lat, opts.lon);
+  const [{ buildPlace }, climate] = await Promise.all([import('./earth/place'), climateAt(opts.lat, opts.lon)]);
   const { terrain, stats } = await buildPlace({
     lat: opts.lat,
     lon: opts.lon,
@@ -194,13 +207,22 @@ const app: App = {
   getSpeed: () => speed,
   setSpeed(i) {
     speed = Math.max(0, Math.min(SPEEDS.length - 1, i | 0));
-    tickDebt = 0;
+    clock.clearDebt();
   },
   setWatchSpeed(tps) {
     watchTps = tps !== null && tps > 0 ? tps : null;
-    tickDebt = 0;
+    clock.clearDebt();
   },
   getWatchSpeed: () => watchTps,
+  stageBattle(settings, container) {
+    trial?.dispose();
+    trial = stageBattle(settings, container, () => {
+      trial = null;
+      clock.reset();
+    });
+    clock.reset();
+    return trial;
+  },
   newGame(opts) {
     start(newGame(opts, SIM_MODULES));
   },
@@ -211,18 +233,20 @@ const app: App = {
     start(await placeGame(opts, onProgress));
     lookAtCentre();
   },
-  searchPlaces,
+  async searchPlaces(query) {
+    return (await import('./earth/place')).searchPlaces(query);
+  },
   placeEngine,
   async importArnisWorld(files, onProgress) {
     start(await importedGame(files, onProgress));
     lookAtCentre();
   },
-  save: (slot) => saveToSlot(slot, game.world),
+  save: (slot) => saveToSlot(slot, game.world, renderer ? { camera: renderer.getCamera(), mode: renderer.getMapMode() } : undefined),
   async load(slot) {
     try {
-      const world = await loadFromSlot(slot);
-      if (!world) return false;
-      start(loadGame(world, SIM_MODULES));
+      const saved = await readSlot(slot);
+      if (!saved) return false;
+      start(loadGame(saved.world, SIM_MODULES), saved.view);
       return true;
     } catch (err) {
       console.error('[load] failed', err);
@@ -231,120 +255,130 @@ const app: App = {
   },
   listSaves,
   deleteSave,
-  perf: () => ({ fps, tps }),
+  perf: () => ({ fps: clock.fps, tps: clock.tps }),
 };
 
-function start(next: Game): void {
+function start(next: Game, view?: SavedView): void {
   ui?.dispose();
   renderer?.dispose();
   viewport.replaceChildren();
   uiRoot.replaceChildren();
   game = next;
-  tickDebt = 0;
+  graphicsLost = false;
+  clock.reset();
   watchTps = null;
   renderer = createRenderer(game.ctx);
   game.ctx.renderer = renderer;
   renderer.mount(viewport);
+  const canvas = renderer.canvas();
+  canvas.addEventListener('webglcontextlost', event => {
+    if (canvas !== renderer?.canvas()) return;
+    event.preventDefault();
+    graphicsLost = true;
+    clock.reset();
+    progress('Graphics interrupted. Your world is paused while the view reconnects…');
+    loading.hidden = false;
+  });
+  canvas.addEventListener('webglcontextrestored', () => {
+    if (canvas !== renderer?.canvas()) return;
+    graphicsLost = false;
+    clock.reset();
+    renderer.resize();
+  });
+  if (view) {
+    renderer.setCamera(view.camera);
+    renderer.setMapMode(view.mode);
+  }
   ui = mountUI(uiRoot, app);
   // Debug handle for the console.
   (window as any).worldstruct = { app, game, world: game.world, ctx: game.ctx };
 }
 
-function defaultOpts(): NewGameOpts {
-  const params = new URLSearchParams(location.search);
-  const size = (params.get('size') as keyof typeof WORLD_SIZES) || 'medium';
-  const preset = WORLD_SIZES[size] ?? WORLD_SIZES.medium;
-  // ?w=600&h=400 asks for a custom size (64..1024 per side); &tribes= overrides the number of peoples
-  const custom = params.has('w') || params.has('h');
-  const width = custom ? clampWorldDim(Number(params.get('w') ?? preset.width)) : preset.width;
-  const height = custom ? clampWorldDim(Number(params.get('h') ?? preset.height)) : preset.height;
-  const dims = { width, height, tribes: Number(params.get('tribes')) || (custom ? suggestTribes(width, height) : preset.tribes) };
-  const seed = Number(params.get('seed')) || Math.floor(Math.random() * 2 ** 31);
-  const startEra = Number(params.get('era')) || 0;
-  return { seed, width: dims.width, height: dims.height, tribes: dims.tribes, startEra, name: 'Terra Nova' };
-}
+// Stop on the exact day a watched battle ends, even at unrestricted speed.
+const reviewingBattle = () => !!renderer?.battleTimeline();
 
-let last = performance.now();
 function frame(now: number): void {
-  const dt = Math.min(0.1, (now - last) / 1000);
-  last = now;
-  fps += (1 / Math.max(dt, 1e-4) - fps) * 0.05;
-
-  // Run as many sim ticks as the speed asks for, within a time budget so rendering never starves.
-  // The faster speeds give the sim more of each frame (about 30 fps instead of 60); the top speed has no
-  // target rate and simply fills its budget.
-  const rate = speed === 0 ? 0 : (watchTps ?? SPEEDS[speed]);
-  const unlimited = rate === Infinity;
-  tickDebt = unlimited ? 1 : Math.min(tickDebt + rate * dt, rate * 0.25 + 1);
-  const deadline = performance.now() + (unlimited ? 30 : rate > 150 ? 24 : 12);
-  // (the tick cap guards against a clock that does not advance, as in some automated browsers)
-  for (let n = 0; tickDebt >= 1; n++) {
-    game.step();
-    if (!unlimited) tickDebt -= 1;
-    tickCounter++;
-    if (performance.now() > deadline || n >= 600) {
-      tickDebt = Math.min(tickDebt, 1);
-      break;
-    }
+  if (!document.hidden && trial) {
+    // The sandbox owns the frame. The campaign stays mounted and completely still.
+    const dt = clock.advance(now, 0, game.step);
+    trial.renderer.render(dt, trial.rate);
+    trial.onFrame?.();
+  } else if (!document.hidden && !graphicsLost) {
+    const rate = speed === 0 ? 0 : (watchTps ?? SPEEDS[speed]);
+    const dt = clock.advance(now, reviewingBattle() ? 0 : rate, game.step, reviewingBattle);
+    renderer?.render(dt, rate);
+    ui?.update(dt);
+    if (!loading.hidden) loading.hidden = true;
   }
-  tickWindow += dt;
-  if (tickWindow >= 1) {
-    tps = tickCounter / tickWindow;
-    tickCounter = 0;
-    tickWindow = 0;
-  }
-
-  renderer?.render(dt);
-  ui?.update(dt);
   requestAnimationFrame(frame);
 }
 
-window.addEventListener('resize', () => renderer?.resize());
+document.addEventListener('visibilitychange', () => clock.reset());
+window.addEventListener('resize', () => { if (!graphicsLost) renderer?.resize(); });
 
 // Dev/testing URL params: ?seed=42&size=small|medium|large&ff=120 (fast-forward N years before the
-// first frame) &speed=0..4 (initial speed index). ?map=earth|earth-small opens on a built-in map;
+// first frame) &speed=0..9 (initial speed index). ?map=earth|earth-small opens on a built-in map;
 // ?place=48.853,2.35 (&mpt=8 metres per tile, &psize=512 tiles) opens on a real place.
-{
+async function boot(): Promise<void> {
   const params = new URLSearchParams(location.search);
+  const opts = launchOptions(params, randomSeed);
   let first: Game | null = null;
   let place = false;
   try {
     const at = (params.get('place') ?? '').split(',').map(Number);
     if (params.has('map')) {
-      first = await mapGame(params.get('map')!, { seed: Number(params.get('seed')) || undefined, tribes: Number(params.get('tribes')) || undefined, startEra: Number(params.get('era')) || 0 });
+      progress('Charting the continents…');
+      first = await mapGame(params.get('map')!, opts.map);
     } else if (at.length === 2 && at.every(Number.isFinite)) {
-      first = await placeGame({ lat: at[0], lon: at[1], metersPerTile: Number(params.get('mpt')) || 1, size: Number(params.get('psize')) || 512, tribes: Number(params.get('tribes')) || 0 });
+      first = await placeGame({ lat: at[0], lon: at[1], metersPerTile: Number(params.get('mpt')) || 1, size: Number(params.get('psize')) || 512, ...opts.place }, progress);
       place = true;
     }
   } catch (err) {
     console.error('[boot] could not open the requested map, starting an invented world instead', err);
   }
-  first ??= newGame(defaultOpts(), SIM_MODULES);
+  first ??= newGame(opts.generated, SIM_MODULES);
   const ffYears = Math.max(0, Math.min(2000, Number(params.get('ff')) || 0));
-  for (let i = 0; i < ffYears * 360; i++) first.step();
+  // Yield between batches so years of pre-simulation never leave a frozen page.
+  let stopped = false, nextPaint = 0;
+  loadingAction.onclick = () => { stopped = true; };
+  const showProgress = async (text: string): Promise<void> => {
+    loadingAction.hidden = false;
+    progress(text);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    nextPaint = performance.now() + 100;
+  };
+  for (let i = 0; !stopped && i < ffYears * DAYS_PER_YEAR; i++) {
+    first.step();
+    if (!(i % 32) && performance.now() > nextPaint) await showProgress('Simulating year ' + (1 + Math.floor(i / DAYS_PER_YEAR)) + ' of ' + Math.ceil(ffYears) + '…');
+  }
   if (params.has('speed')) speed = Math.max(0, Math.min(SPEEDS.length - 1, Number(params.get('speed')) | 0));
   // ?ffbattle=200 keeps simulating (up to 60 more years) until a battle with at least that many men
-  // has reached the clash, then opens the game looking at it (&zoom=0..7, default 6).
+  // has reached the clash, then opens the game looking at it (&zoom=0..9, default 6).
   const minMen = Number(params.get('ffbattle')) || 0;
   let found: { id: number; x: number; y: number } | null = null;
   if (minMen > 0) {
-    for (let i = 0; i < 60 * 360 && !found; i++) {
+    for (let i = 0; i < 60 * DAYS_PER_YEAR && !found && !stopped; i++) {
       first.step();
+      if (!(i % 32) && performance.now() > nextPaint) await showProgress('Looking for a battle in year ' + (1 + Math.floor(first.world.tick / DAYS_PER_YEAR)) + '…');
       for (const b of first.world.battles.values()) {
         const men = b.sides[0].startMen + b.sides[1].startMen;
         if (b.endTick === null && b.phase === 'clash' && men >= minMen) found = { id: b.id, x: b.x, y: b.y };
       }
     }
   }
+  loadingAction.hidden = true;
+  loadingAction.onclick = null;
+  progress('Building the first view…');
   start(first);
   if (place) lookAtCentre();
   const view = renderer as RendererApi | null;
+  if (view && !found && !place && params.has('zoom')) view.setCamera({ zoom: Number(params.get('zoom')) });
   if (found && view) {
     view.setCamera({ x: found.x, y: found.y, zoom: params.has('zoom') ? Number(params.get('zoom')) : 6 });
     view.focus(found.x, found.y, true);
     view.setSelection({ type: 'battle', id: found.id });
   }
-  // ?look=peak opens looking at the highest mountain, ?look=city at the largest city (&zoom=0..7).
+  // ?look=peak opens looking at the highest mountain, ?look=city at the largest city (&zoom=0..9).
   const look = params.get('look');
   if ((look === 'peak' || look === 'city') && view) {
     const { width, height, settlements } = first.world;
@@ -359,5 +393,15 @@ window.addEventListener('resize', () => renderer?.resize());
     view.setCamera({ x, y, zoom: params.has('zoom') ? Number(params.get('zoom')) : look === 'city' ? 6 : 3 });
     view.focus(x, y, true);
   }
+  requestAnimationFrame(frame);
 }
-requestAnimationFrame(frame);
+
+void boot().catch(error => {
+  console.error('[boot] failed', error);
+  const message = String(error?.message ?? error);
+  progress(/WebGL/i.test(message) ? 'Worldstruct needs WebGL 2. Check that graphics acceleration is available in this browser.' : 'Could not open this world. ' + message);
+  document.getElementById('loading-track')!.hidden = true;
+  loadingAction.textContent = 'Try again';
+  loadingAction.onclick = () => location.reload();
+  loadingAction.hidden = false;
+});

@@ -2,11 +2,13 @@
 
 import type { PowerCategory, PowerDef } from '../../core/api';
 import { h } from '../dom';
+import { icon } from './icons';
 import { CATEGORY_META, CATEGORY_ORDER, type Hud } from './env';
 
 export interface Toolbar {
   refresh(): void;
   el: HTMLElement;
+  collapse(): boolean;
 }
 
 const TARGET_HINT: Record<PowerDef['target'], string> = {
@@ -32,8 +34,13 @@ export function createToolbar(hud: Hud): Toolbar {
   let tab: PowerCategory = cats[0] ?? 'terrain';
   const buttons = new Map<string, HTMLButtonElement>();
   let lastArmed: string | null = null;
+  let expanded = false;
 
-  const inspectBtn = h('button', { class: 'ws-btn ws-tool-inspect', on: { click: () => tools.arm(null) } }, h('span', { class: 'ws-ico', text: '🔍' }), 'Inspect');
+  const inspectBtn = h('button', { class: 'ws-btn ws-tool-inspect', on: { click: () => {
+    expanded = false;
+    tools.arm(null);
+    refresh();
+  } } }, icon('inspect', 28), h('span', { text: 'Inspect' }));
   shell.tooltip(inspectBtn, 'Inspect mode\nClick settlements, armies and tiles to select them.\nEsc also returns here.');
 
   const tabsEl = h('div', { class: 'ws-tool-tabs' });
@@ -43,7 +50,7 @@ export function createToolbar(hud: Hud): Toolbar {
     const b = h(
       'button',
       { class: 'ws-btn ws-tool-tab', style: `--tab-color:#${meta.color.toString(16).padStart(6, '0')}`, on: { click: () => setTab(c) } },
-      h('span', { class: 'ws-ico', text: meta.icon }),
+      icon(c, 28),
       h('span', { class: 'ws-tab-label', text: meta.label }),
     );
     shell.tooltip(b, `${meta.label} powers`);
@@ -52,7 +59,7 @@ export function createToolbar(hud: Hud): Toolbar {
   }
 
   // brush size
-  const slider = h('input', { class: 'ws-range', attrs: { type: 'range', min: '1', max: '10', step: '1', value: '3' } });
+  const slider = h('input', { class: 'ws-range', attrs: { 'aria-label': 'Brush radius', type: 'range', min: '1', max: '10', step: '1', value: '3' } });
   const sizeVal = h('span', { class: 'ws-size-val', text: '3' });
   const sizeBox = h(
     'div',
@@ -78,10 +85,10 @@ export function createToolbar(hud: Hud): Toolbar {
     bannerName,
     bannerHint,
     sizeBox,
-    h('button', { class: 'ws-btn ws-btn-icon ws-banner-x', text: '✕', on: { click: () => tools.arm(null) } }),
+    h('button', { class: 'ws-btn ws-btn-icon ws-banner-x', attrs: { 'aria-label': 'Put away power' }, on: { click: () => tools.arm(null) } }, icon('close', 14)),
   );
 
-  const panel = h('div', { class: 'ws-tool-panel ws-panel' }, banner, head, grid);
+  const panel = h('div', { class: 'ws-tool-panel ws-panel' }, banner, grid, head);
   const el = h('div', { class: 'ws-toolbar' }, panel);
   hud.root.appendChild(el);
   hud.onDispose(() => el.remove());
@@ -106,10 +113,10 @@ export function createToolbar(hud: Hud): Toolbar {
     for (const def of all.filter((p) => p.category === tab)) {
       const b = h(
         'button',
-        { class: 'ws-btn ws-power', dataset: { id: def.id } },
+        { class: 'ws-btn ws-power', dataset: { id: def.id }, attrs: { 'aria-label': def.name } },
         h('span', { class: 'ws-power-ico', text: def.icon }),
         h('span', { class: 'ws-power-name', text: def.name }),
-        h('span', { class: 'ws-power-cost', text: String(def.cost) }),
+        h('span', { class: 'ws-power-cost', text: hud.world.divine.sandbox ? '' : String(def.cost) }),
       );
       b.addEventListener('click', () => tools.arm(tools.armed() === def.id ? null : def.id));
       b.addEventListener('pointerup', () => b.blur());
@@ -120,17 +127,31 @@ export function createToolbar(hud: Hud): Toolbar {
   }
 
   function setTab(c: PowerCategory): void {
-    tab = c;
-    buildGrid();
+    expanded = tab !== c || !expanded;
+    if (c !== tab) {
+      tab = c;
+      tools.arm(null);
+      expanded = true;
+      buildGrid();
+    }
     refresh();
   }
 
   function refresh(): void {
     const armed = tools.armed();
-    inspectBtn.classList.toggle('is-active', armed === null);
-    for (const [c, b] of tabBtns) b.classList.toggle('is-current', c === tab);
+    if (armed && lastArmed !== armed) expanded = true;
+    if (!armed && lastArmed) expanded = false;
+    grid.hidden = !expanded;
+    el.classList.toggle('is-open', expanded);
+    inspectBtn.classList.toggle('is-active', !armed && !expanded);
+    inspectBtn.setAttribute('aria-pressed', String(!armed));
+    for (const [c, b] of tabBtns) {
+      b.classList.toggle('is-current', c === tab && (expanded || !!armed));
+      b.setAttribute('aria-expanded', String(c === tab && expanded));
+    }
     for (const [id, b] of buttons) {
       b.classList.toggle('is-armed', id === armed);
+      b.setAttribute('aria-pressed', String(id === armed));
       b.classList.toggle('is-poor', !powers.canAfford(id));
     }
     const def = armed ? powers.get(armed) : undefined;
@@ -162,5 +183,10 @@ export function createToolbar(hud: Hud): Toolbar {
   tools.onChange(refresh);
   buildGrid();
   refresh();
-  return { refresh, el };
+  return { refresh, el, collapse() {
+    if (!expanded) return false;
+    expanded = false;
+    refresh();
+    return true;
+  } };
 }

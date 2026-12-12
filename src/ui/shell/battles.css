@@ -3,10 +3,16 @@
 /* ---------------------------------------------------------------- tray */
 .ws-battles {
   position: absolute;
-  top: 52px;
+  top: var(--hud-upper);
   left: 238px;
   width: 316px;
   z-index: 5;
+}
+.ws-battles.is-collapsed { width: auto; }
+.ws-bt-body {
+  max-height: max(76px, calc(100dvh - var(--hud-upper) - var(--hud-bottom) - 122px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .ws-bt-head {
   display: flex;
@@ -179,7 +185,7 @@
 /* ---------------------------------------------------------------- watch bar */
 .ws-watch {
   position: absolute;
-  top: 52px;
+  top: var(--hud-upper);
   left: 372px;
   right: 372px;
   display: flex;
@@ -328,7 +334,7 @@
   color: var(--ws-gold);
 }
 .ws-root.is-watching .ws-toasts {
-  top: calc(52px + var(--ws-watch-h, 120px));
+  top: calc(var(--hud-upper) + var(--ws-watch-h, 120px));
 }
 
 /* ---------------------------------------------------------------- result card */
@@ -405,13 +411,7 @@
 .ws-toast-text {
   flex: 1;
 }
-.ws-tb-speeds.is-slowmo::after {
-  content: '\1F422';
-  margin-left: 4px;
-  font-size: 13px;
-  line-height: 28px;
-}
-.ws-stat.is-battle .ws-ico {
+.ws-stat.is-battle .ws-glyph {
   animation: ws-bt-pulse2 1s steps(2) infinite;
 }
 @keyframes ws-bt-pulse2 {
@@ -424,4 +424,136 @@
     left: 352px;
     right: 352px;
   }
+}
+
+.ws-wb-spirit {
+  flex: none;
+  margin-left: auto;
+  font-size: 13px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.ws-wb-side.is-right .ws-wb-spirit { margin-left: 0; margin-right: auto; }
+.ws-wb-spirit:before { content: 'Morale '; color: var(--ws-text-dim); }
+.ws-wb-caption { font-style: normal; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ws-wb-caption.with-side:before {
+  display: inline-block;
+  content: '';
+  width: 7px; height: 7px;
+  margin-right: 8px;
+  background: var(--side);
+  border: 1px solid #fff8;
+  transform: rotate(45deg);
+}
+.ws-wr-outcome { color: #dfdabf; font-size: 14px; text-align: center; margin: 7px 0; }
+@media (max-width: 530px), (max-height: 550px) {
+  .ws-wb-spirit { font-size: 12px; }
+  .ws-wb-spirit:before { content: '♥ '; color: inherit; }
+  .ws-wb-who { gap: 4px; }
+  .ws-wb-side .ws-wb-banner img { width: 21px; height: 24px; }
+}
+@media (max-width: 380px) {
+  .ws-wb-day { display: none; }
+  .ws-wb-side .ws-wb-banner { display: none; }
+  .ws-wb-men { font-size: 11px; }
+}
+
+
+.ws-replay:not([hidden]) {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 5px 9px;
+  pointer-events: auto;
+  border-radius: 5px;
+}
+.ws-replay > .ws-label { color: var(--ws-gold); margin-right: 4px; }
+.ws-replay input { width: 40px; flex: 1; min-width: 20px; height: 30px; accent-color: #ffc868; cursor: ew-resize; }
+.ws-replay .ws-btn, .ws-wr-foot .ws-btn {
+  font: 600 14px var(--ws-font-body);
+  padding: 2px 9px;
+  min-height: 30px;
+  white-space: nowrap;
+  letter-spacing: 0;
+  text-transform: none;
+  border-radius: 3px;
+}
+.ws-replay .ws-replay-play { min-width: 57px; }
+.ws-replay .ws-replay-step { min-width: 32px; padding: 0; font-size: 20px; }
+.ws-wr-foot .ws-replay-again { background: #885822; color: #fff4ca; }
+.ws-wr-foot .ws-replay-again:hover { background: #ad7131; }
+.ws-root.is-replay :is(.ws-toolbar,.ws-chronicle,.ws-battles,.ws-toasts) { display: none; }
+@media (max-width: 540px) {
+  .ws-replay:not([hidden]) { gap: 3px; padding: 3px 5px; }
+  .ws-replay > .ws-label { font-size: 9px; letter-spacing: .04em; margin: 0; }
+  .ws-replay .ws-btn { min-height: 34px; padding: 1px 5px; font-size: 13px; }
+  .ws-replay .ws-replay-step { font-size: 20px; }
+}
+@media (max-height: 450px) {
+  .ws-root.is-replay .ws-wb-sides { display: none; }
+  .ws-root.is-replay .ws-watch { gap: 3px; }
+  .ws-replay:not([hidden]) { padding: 2px 5px; }
+}
+
+/* The tracked formation stays readable without opening either roster. */
+.ws-unit-focus {
+  justify-self: center;
+  align-self: center;
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: min(380px, 100%);
+  max-width: 100%;
+  gap: 6px;
+  padding: 5px 6px 5px 10px;
+  border-left: 4px solid var(--unit);
+  font-size: 15px;
+  line-height: 1.18;
+  text-align: left;
+}
+.ws-unit-focus[hidden] { display: none; }
+.ws-unit-focus > div { flex: 1; min-width: 0; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 8px; }
+.ws-unit-focus :is(strong, span, small) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ws-unit-focus strong { color: var(--ws-gold); }
+.ws-unit-focus span { text-align: right; }
+.ws-unit-focus small { grid-column: 1/-1; color: #c2d9df; font-size: 14px; }
+.ws-unit-focus .ws-btn { flex: none; min-height: 32px; width: 32px; padding: 0; }
+@media (max-height: 550px) {
+  .ws-unit-focus { padding-block: 2px; font-size: 13px; }
+  .ws-unit-focus > div { gap: 0 4px; }
+  .ws-unit-focus small { font-size: 12px; }
+  .ws-trial-header .ws-unit-focus { position: absolute; right: 0; top: calc(100% + 3px); }
+}
+@media (max-width: 410px) {
+  .ws-unit-focus { font-size: 13px; padding-inline: 6px; }
+  .ws-unit-focus small { font-size: 13px; }
+}
+
+/* The result and sandbox share the same per-day replay controls. */
+.ws-loss-review { display: grid; gap: 4px; width: 100%; margin: 3px 0 5px; font-size: 14px; line-height: 1.2; }
+.ws-loss-label { display: flex; align-items: center; gap: 8px; color: #c5dbe2; }
+.ws-loss-label > span { font-weight: bold; }
+.ws-loss-label > span::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 3px; background: currentColor; }
+.ws-loss-label .ws-loss-day {
+  display: flex; align-items: center; gap: 6px; padding: 3px 5px; cursor: pointer; margin-left: auto;
+  background: #233c4c; border: 0; color: var(--ws-gold); font: inherit;
+}
+.ws-loss-label .ws-loss-day:hover { background: #40596a; }
+.ws-loss-bars { display: flex; gap: 2px; width: 100%; min-width: 0; height: 44px; padding: 3px 3px 0; background: #081822; }
+.ws-loss-bars .ws-loss-bar {
+  appearance: none; display: flex; flex: 1; min-width: 0; flex-direction: column-reverse; cursor: pointer;
+  align-items: center; border: 0; border-bottom: 2px solid #425867; background: #142735; padding: 2px 0;
+}
+.ws-loss-bar i { display: block; width: min(88%, 38px); }
+.ws-loss-bars .ws-loss-bar:is(.is-selected, :focus-visible) { background: #364959; border-color: var(--ws-gold); }
+.ws-loss-bars .ws-loss-bar:focus-visible { outline: 2px solid white; outline-offset: -2px; }
+.ws-loss-review .ws-loss-select { display: none; width: 100%; min-width: 0; min-height: 30px; }
+@media (max-height: 625px), (max-width: 350px) {
+  .ws-loss-review { margin: 0; grid-template-columns: minmax(0, 1fr); }
+  .ws-loss-bars, .ws-loss-label { display: none; }
+  .ws-loss-review .ws-loss-select { display: block; }
+}
+@media (max-height: 345px) {
+  .ws-trial-result .ws-loss-review { margin: -2px 0; }
 }

@@ -75,16 +75,23 @@ describe('generate', () => {
       let res = 0;
       let rivers = 0;
       let mountains = 0;
+      // Check every tile, but only construct a diagnostic on failure. Creating
+      // hundreds of thousands of matchers dominated the cost of generating the maps.
+      const invalid = (i: number, reason: string): never => {
+        const pos = (i % w.width) + ', ' + Math.floor(i / w.width);
+        throw new Error(layout + ' seed ' + seed + ', tile (' + pos + ') ' + reason);
+      };
       for (let i = 0; i < w.biome.length; i++) {
-        seen.add(w.biome[i]);
-        expect(w.height[i]).toBeLessThanOrEqual(MAX_HEIGHT);
-        expect(w.fire[i]).toBe(0);
-        const isW = w.biome[i] <= Biome.Lake;
-        if (w.biome[i] <= Biome.Coast) expect(w.height[i]).toBeLessThan(SEA_LEVEL);
-        else expect(w.height[i]).toBeGreaterThanOrEqual(SEA_LEVEL);
-        if (isW) {
-          expect(w.flora[i]).toBe(0);
-          expect(w.river[i]).toBe(0);
+        const biome = w.biome[i], height = w.height[i];
+        seen.add(biome);
+        if (!Number.isFinite(height) || height > MAX_HEIGHT) invalid(i, 'invalid height ' + height);
+        if (w.fire[i] !== 0) invalid(i, 'unexpected fire ' + w.fire[i]);
+        if ((biome <= Biome.Coast) !== (height < SEA_LEVEL)) {
+          invalid(i, 'biome ' + biome + ' disagrees with height ' + height);
+        }
+        if (biome <= Biome.Lake) {
+          if (w.flora[i] !== 0) invalid(i, 'flora in water, value ' + w.flora[i]);
+          if (w.river[i] !== 0) invalid(i, 'river on water tile, value ' + w.river[i]);
         } else {
           land++;
           if (w.resource[i]) res++;

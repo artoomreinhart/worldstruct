@@ -1,5 +1,6 @@
 // Inspector view of a tactical battle: header with crossed banners, order of battle, live battlefield map.
 
+import { battleDay } from '../../../core/constants';
 import type { Battle, EntityRef, Id, Regiment } from '../../../core/types';
 import { formatDate, hexCss } from '../../../core/util';
 import {
@@ -7,7 +8,6 @@ import {
   regimentKindName,
   KIND_ORDER,
   STATE_LABEL,
-  battleDay,
   gradeBattle,
   leaderFallen,
   phaseCaption,
@@ -17,6 +17,7 @@ import {
   sideMen,
   sideMorale,
   sideStart,
+  sideWithdrawn,
 } from '../../battleinfo';
 import { fmt, h } from '../../dom';
 import { BattleMap, regimentIconUrl, sideColors, trackLive } from '../art/regiments';
@@ -41,24 +42,28 @@ function crossed(env: Env, b: Battle): HTMLElement {
 
 function regimentRow(env: Env, b: Battle, r: Regiment, color: number, map: BattleMap): HTMLElement {
   const gone = r.state === 'gone';
+  const label = gone && r.men > 0 ? 'withdrew' : STATE_LABEL[r.state] ?? r.state;
   const rout = r.state === 'routing';
   const frac = r.startMen > 0 ? Math.max(0, Math.min(1, r.men / r.startMen)) : 0;
-  const stateChip = h('span', { class: `wp-rst${rout ? ' is-rout' : ''}${gone ? ' is-gone' : ''}${r.state === 'melee' ? ' is-melee' : ''}`, text: STATE_LABEL[r.state] ?? r.state });
+  const stateChip = h('span', { class: `wp-rst${rout ? ' is-rout' : ''}${gone ? ' is-gone' : ''}${r.state === 'melee' ? ' is-melee' : ''}`, text: label });
   const men = h(
     'div',
     { class: 'ws-bar wp-bar wp-reg-men' },
     h('i', { style: `width:${(frac * 100).toFixed(1)}%;background:${hexCss(color)}` }),
-    h('span', { class: 'wp-bar-txt', text: gone ? 'gone' : `${fmt(r.men)}/${fmt(r.startMen)}` }),
+    h('span', { class: 'wp-bar-txt', text: `${fmt(r.men)}/${fmt(r.startMen)}` }),
   );
   const mor = h('div', { class: 'wp-reg-mor' }, h('i', { style: `width:${Math.max(0, Math.min(100, r.morale)).toFixed(0)}%;background:${moraleColor(r.morale)}` }));
   const row = h(
     'div',
-    { class: `wp-reg${gone ? ' is-gone' : ''}${rout ? ' is-rout' : ''}`, on: { click: () => env.ctx.renderer?.focus(r.x, r.y) } },
+    { class: `wp-reg${gone ? ' is-gone' : ''}${rout ? ' is-rout' : ''}`, on: { click: () => {
+      if (!gone && env.shell.watchingBattle?.() === b.id && env.shell.followRegiment) env.shell.followRegiment(r.id);
+      else env.ctx.renderer?.focus(r.x, r.y);
+    } } },
     h('div', { class: 'wp-reg-h' }, pixelImg(regimentIconUrl(r.kind, color), 14, 14), h('span', { class: 'wp-reg-n', text: r.name }), r.hasGeneral ? h('span', { class: 'wp-reg-gen', text: '♛' }) : null),
     h('div', { class: 'wp-reg-b' }, men, stateChip),
     mor,
   );
-  env.shell.tooltip(row, () => `${r.name}\n${regimentKindName(r)} - ${STATE_LABEL[r.state] ?? r.state}\nMen ${r.men} / ${r.startMen}, morale ${Math.round(r.morale)}, fatigue ${Math.round(r.fatigue)}\nKills ${r.kills}${r.hasGeneral ? '\nThe general fights here.' : ''}\n(click to look at it)`);
+  env.shell.tooltip(row, () => `${r.name}\n${regimentKindName(r)} - ${label}\nMen ${r.men} / ${r.startMen}, morale ${Math.round(r.morale)}, fatigue ${Math.round(r.fatigue)}\nKills ${r.kills}${r.hasGeneral ? '\nThe general fights here.' : ''}\n(click to look at it)`);
   row.addEventListener('mouseenter', () => (map.hot = r.id));
   row.addEventListener('mouseleave', () => {
     if (map.hot === r.id) map.hot = null;
@@ -70,7 +75,8 @@ function sideColumn(env: Env, b: Battle, side: 0 | 1, color: number, map: Battle
   const w = env.world;
   const s = b.sides[side];
   const realm = w.realms.get(s.realmId);
-  const men = sideMen(b, side);
+  const out = sideWithdrawn(b, side);
+  const men = sideMen(b, side) + out;
   const start = sideStart(b, side);
   const lost = sideLosses(b, side);
   const morale = sideMorale(b, side);
@@ -88,6 +94,7 @@ function sideColumn(env: Env, b: Battle, side: 0 | 1, color: number, map: Battle
     h('div', { class: 'wp-bstat' }, h('b', { text: fmt(men) }), h('span', { class: 'ws-dim', text: ` / ${fmt(start)} men` })),
     bar(start > 0 ? men / start : 0, hexCss(color), undefined, 'wp-bstat-bar'),
     h('div', { class: 'wp-bstat ws-dim' }, `Lost ${fmt(lost)}`, start > 0 ? ` (${Math.round((lost / start) * 100)}%)` : ''),
+    out > 0 ? h('div', { class: 'wp-bstat ws-dim', text: 'Withdrew ' + fmt(out) }) : null,
     h('div', { class: 'wp-bmor' }, h('span', { class: 'wp-k', text: 'Morale' }), bar(morale / 100, moraleColor(morale))),
   );
   const list = h('div', { class: 'wp-reglist' });
@@ -117,23 +124,24 @@ function resultSection(env: Env, b: Battle): HTMLElement | null {
 
 export function battleView(env: Env, id: Id): View {
   const w = env.world;
-  const b = w.battles.get(id);
+  const live = w.battles.get(id);
+  const b = env.ctx.renderer?.battleView(id) ?? live;
   const ref: EntityRef = { type: 'battle', id };
   if (!b) return battleTomb(env, id);
-  remember(w, b);
+  if (live) remember(w, live);
   const cols = sideColors(w, b);
   const ended = b.endTick !== null || b.winner !== null;
   const settlement = b.settlementId !== null ? w.settlements.get(b.settlementId) : undefined;
   const war = b.warId !== null ? w.wars.get(b.warId) : undefined;
   const watching = env.shell.watchingBattle?.() === id;
-  const map = new BattleMap(w, id);
+  const map = new BattleMap(w, id, 312, 232, env.ctx.renderer?.battleView);
   safe(() => (map.draw(), true), true);
   trackLive(map);
   const winnerName = b.winner !== null ? realmName(env, b.sides[b.winner].realmId) : undefined;
   return {
     art: crossed(env, b),
     title: b.name,
-    subtitle: `${b.kind === 'assault' ? 'Assault' : 'Field battle'} - day ${battleDay(w, b)} - ${ended ? 'ended' : phaseCaption(b)}`,
+    subtitle: `${b.kind === 'assault' ? 'Assault' : 'Field battle'} - day ${battleDay(b.step)} - ${ended ? 'ended' : phaseCaption(b)}`,
     body: [
       env.shell.watchBattle
         ? h(
@@ -150,7 +158,7 @@ export function battleView(env: Env, id: Id): View {
         kv('War', war ? link(env, { type: 'war', id: war.id }) : h('span', { class: 'ws-dim', text: 'none' })),
         kv('Kind', b.kind === 'assault' ? (settlement ? h('span', {}, 'Assault on ', link(env, { type: 'settlement', id: settlement.id })) : 'Assault on a settlement') : 'Field battle'),
         kv('Location', `${Math.round(b.x)}, ${Math.round(b.y)}`),
-        kv('Day', `${battleDay(w, b)} (since ${formatDate(b.startTick)})`),
+        kv('Day', `${battleDay(b.step)} (since ${formatDate(b.startTick)})`),
         kv('Phase', ended ? (winnerName ? `${winnerName} carries the field` : 'Over') : phaseCaption(b)),
       ]),
       resultSection(env, b),

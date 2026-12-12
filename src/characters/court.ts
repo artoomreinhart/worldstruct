@@ -32,7 +32,7 @@ export const LIVING_BUDGET = 1500;
 export function courtOf(m: M, realmId: Id): Character[] {
   syncLiving(m);
   const { world } = m;
-  if (m.courtDirty || m.courtTick !== world.tick) {
+  if (m.courtDirty) {
     m.courtCache.clear();
     for (const id of m.living) {
       const c = world.characters.get(id);
@@ -41,7 +41,6 @@ export function courtOf(m: M, realmId: Id): Character[] {
       if (!l) m.courtCache.set(c.realmId, (l = []));
       l.push(c);
     }
-    m.courtTick = world.tick;
     m.courtDirty = false;
   }
   const l = m.courtCache.get(realmId);

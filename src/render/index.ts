@@ -2,15 +2,21 @@
 // See ./camera.ts (iso camera + input), ./terrain.ts (chunk meshes), ./movers.ts, ./overlays.ts, ./labels.ts.
 
 import * as THREE from 'three';
-import type { Ctx, MapMode, RendererApi, CameraState } from '../core/api';
-import { CHUNK, HEIGHT_STEP, MAX_HEIGHT, techAgeOfEra } from '../core/constants';
+import type { Ctx, MapMode, RendererApi, CameraState, RenderSettings } from '../core/api';
+import { CHUNK, techAgeOfEra, WATCH_TPS } from '../core/constants';
 import { forEachInRadius, markAllDirty, markDirtyIndex, markDirtyRect } from '../core/grid';
 import type { EntityRef, Settlement, TilePos } from '../core/types';
 import { dominant, realmTree, topLiege } from '../core/util';
 import { CameraRig, DEFAULT_ZOOM, REF_Y, ZOOM_LEVELS, CAM_FAR, CAM_NEAR } from './camera';
-import { Battlefield } from './battles';
+import { battleCamera } from './battle-camera';
+import { BattlePlayback } from './playback';
+import { Battlefield, CARD_ZOOM_MAX } from './battles';
+import { ChunkStream } from './chunks';
+import { Scenery, type SceneryProp } from './scenery';
+import { ViewBounds } from './view';
 import { createEffectsLayer } from './effects';
 import { Labels } from './labels';
+import { seasonWeights } from './seasons';
 import {
   createBlitMaterial,
   createSharedUniforms,
@@ -21,10 +27,13 @@ import {
 import { createModelLibrary } from './models';
 import { Movers, Flames } from './movers';
 import { Overlays } from './overlays';
+import { TownLife } from './townlife';
+import { openingView } from './opening';
 import { hexRGB, type RGB } from './palette';
 import { createRealPlace } from './realplace';
 import { createVoxelPlace } from './voxels';
-import { BASE_Y, buildChunk, floorY, topY, type ChunkGeo, type TileInfo } from './terrain';
+import { TerrainPicker } from './pick';
+import { buildChunk, floorY, topY, type ChunkGeo, type TileInfo } from './terrain';
 
 interface ChunkRec {
   terrain: THREE.Mesh | null;
@@ -32,6 +41,7 @@ interface ChunkRec {
   water: THREE.Mesh | null;
   blocks: THREE.Mesh | null;
   fires: number[];
+  props: SceneryProp[];
 }
 
 const GREY: RGB = [0.6, 0.6, 0.6];
@@ -50,14 +60,20 @@ export function createRenderer(ctx: Ctx): RendererApi {
   rig.mapH = H;
 
   let mode: MapMode = 'terrain';
+  let settings: RenderSettings = { quality: 'balanced', motion: true, labels: true, shadows: true };
+  let home = { x: 0, y: 0 };
+  let homeZoom = DEFAULT_ZOOM;
   let container: HTMLElement | null = null;
   let canvas: HTMLCanvasElement | null = null;
   let glr: THREE.WebGLRenderer | null = null;
   let rt: THREE.WebGLRenderTarget | null = null;
   let labels: Labels | null = null;
   let time = 0;
+  let battleTime = 0;
   let mounted = false;
-  let builtChunks = 0;
+  let covered = false;
+  let backdropReady = false;
+  const view = new ViewBounds();
   let popTimer = 0;
   let popCycle = 0;
   let selTimer = 0;
@@ -68,6 +84,9 @@ export function createRenderer(ctx: Ctx): RendererApi {
   const shared = createSharedUniforms();
   const terrainMat = createSolidMaterial(shared, { terrain: true });
   const decorMat = createSolidMaterial(shared, {});
+  const sceneryMat = createSolidMaterial(shared, { scenery: true });
+  const scenery = new Scenery(lib, sceneryMat);
+  scene.add(scenery.group);
   const objMat = createSolidMaterial(shared, { tint: true });
   const waterMat = createWaterMaterial(shared);
   const chunkGroup = new THREE.Group();
@@ -82,18 +101,21 @@ export function createRenderer(ctx: Ctx): RendererApi {
     const r = id === null ? undefined : world.religions.get(id);
     return r ? hexRGB(r.color) : GREY;
   };
+  const playback = new BattlePlayback(world);
   const battlefield = new Battlefield({ world, fx: effects }, lib, objMat);
-  const movers = new Movers({ world, realmColor: realmRGB, faithColor: faithRGB, hideArmy: (id) => battlefield.activeArmies.has(id) }, lib, objMat);
+  const movers = new Movers({ world, view, realmColor: realmRGB, faithColor: faithRGB, hideArmy: (id) => battlefield.activeArmies.has(id) }, lib, objMat);
   const flames = new Flames(lib, objMat);
+  const life = new TownLife(world, objMat);
   const overlays = new Overlays(world);
-  scene.add(movers.group, battlefield.group, flames.group, overlays.group, effects.group);
+  scene.add(life.group, movers.group, battlefield.group, flames.group, overlays.group, effects.group);
 
   // a real place's standing town is the present day's: draw it in the Information Age look
   const sceneryAge = world.geo?.kind === 'local' ? 2 : 0;
   const real = createRealPlace(world, floorY);
   const voxels = createVoxelPlace(world);
   // one tile is one metre in a block world: it needs to be seen from much further out
-  if (voxels) rig.levels = [1, 2, 3, 4, 6, 8, 12, 16];
+  if (voxels) rig.levels = [1, 2, 3, 4, 6, 8, 12, 16, 24, 32];
+  rig.groundHeight = groundY;
 
   function infoOf(sid: number): TileInfo | null {
     const hit = infoCache.get(sid);
@@ -110,6 +132,7 @@ export function createRenderer(ctx: Ctx): RendererApi {
       const religion = world.religions.get(rid);
       out = {
         sid,
+        x: s.x, y: s.y, era: culture?.era ?? 0,
         realmId: s.realmId,
         topId,
         realm: realm ? hexRGB(realm.color) : GREY,
@@ -129,7 +152,9 @@ export function createRenderer(ctx: Ctx): RendererApi {
 
   // ---------------------------------------------------------------- chunks
   const chunks: (ChunkRec | undefined)[] = new Array(chunksX * chunksY);
-  let fireLists: number[][] = [];
+  const fireLists: number[][] = [];
+  const placements: SceneryProp[][] = [];
+  const stream = new ChunkStream(world, view, real, voxels);
 
   function setMesh(rec: ChunkRec, key: 'terrain' | 'decor' | 'water' | 'blocks', geo: THREE.BufferGeometry | null): void {
     const old = rec[key];
@@ -153,143 +178,62 @@ export function createRenderer(ctx: Ctx): RendererApi {
   }
 
   function applyChunk(ci: number, g: ChunkGeo): void {
-    const rec = (chunks[ci] ??= { terrain: null, decor: null, water: null, blocks: null, fires: [] });
+    const rec = (chunks[ci] ??= { terrain: null, decor: null, water: null, blocks: null, fires: [], props: [] });
     setMesh(rec, 'terrain', g.terrain);
     setMesh(rec, 'decor', g.decor);
     setMesh(rec, 'blocks', g.blocks);
     setMesh(rec, 'water', g.water);
     rec.fires = g.fires;
+    rec.props = g.props;
   }
 
-  // Active battlefields: their scenery is cleared while the fighting lasts. Polled every frame (rather than
-  // driven by events) so aborted battles and freshly loaded saves are handled too.
+  // Keep nearby buildings available for per-instance cutaways. Only the baked
+  // geometry of imported landmarks and block worlds needs a chunk rebuild.
+  let fieldChanged = false;
   let fields: { id: number; x: number; y: number; r: number }[] = [];
   const onBattlefield = (x: number, y: number): boolean => fields.some((f) => (f.x - x) ** 2 + (f.y - y) ** 2 <= f.r * f.r);
+  const nearField = (x: number, z: number): boolean => fields.some(f => (f.x - x) ** 2 + (f.y - z) ** 2 <= (f.r + 5.5) ** 2);
   function syncBattlefields(): void {
-    let count = 0;
-    let changed = false;
-    for (const b of world.battles.values()) {
-      if (b.endTick !== null) continue;
-      count++;
-      if (!fields.some((f) => f.id === b.id)) changed = true;
-    }
-    if (!changed && count === fields.length) return;
-    const next: typeof fields = [];
-    for (const b of world.battles.values()) if (b.endTick === null) next.push({ id: b.id, x: b.x, y: b.y, r: b.radius });
-    for (const f of [...fields, ...next]) {
+    const shown = playback.fields;
+    if (shown.length === fields.length && shown.every((b, i) => fields[i].id === b.id)) return;
+    const next = shown.map(b => ({ id: b.id, x: b.x, y: b.y, r: b.radius }));
+    fieldChanged = true;
+    if (real || voxels) for (const f of [...fields, ...next]) {
       if (fields.some((o) => o.id === f.id) && next.some((o) => o.id === f.id)) continue;
       markDirtyRect(world, Math.max(0, Math.floor(f.x - f.r)), Math.max(0, Math.floor(f.y - f.r)), Math.min(W - 1, Math.ceil(f.x + f.r)), Math.min(world.height_ - 1, Math.ceil(f.y + f.r)));
     }
     fields = next;
   }
 
-  // Maps larger than the biggest preset would need gigabytes of meshes if every chunk were kept, so they
-  // are streamed: only chunks around the camera are built, and those left far behind are freed.
-  const totalChunks = chunksX * chunksY;
-  const stale = totalChunks > 420 ? new Uint8Array(totalChunks).fill(1) : null;
-  const live = new Set<number>();
-  let streamFrame = 0;
-  function processStream(need: Uint8Array): void {
-    for (const ci of world.dirtyChunks) if (ci >= 0 && ci < totalChunks) need[ci] = 1;
-    world.dirtyChunks.clear();
-    const fx = rig.x / CHUNK - 0.5;
-    const fy = rig.y / CHUNK - 0.5;
-    // ground the screen can reach from its centre (the 30-degree pitch doubles the vertical reach), plus
-    // a margin for mountains leaning into view
-    const reach = Math.ceil((Math.max(rig.wa / 2, rig.ha) / rig.ppu + Math.max(44, voxels?.tallest ?? 0)) / CHUNK);
-    const todo: number[] = [];
-    let fresh = false;
-    for (let cy = Math.max(0, Math.floor(fy - reach)); cy <= Math.min(chunksY - 1, Math.ceil(fy + reach)); cy++) {
-      for (let cx = Math.max(0, Math.floor(fx - reach)); cx <= Math.min(chunksX - 1, Math.ceil(fx + reach)); cx++) {
-        const ci = cy * chunksX + cx;
-        if (!need[ci] || (cx - fx) ** 2 + (cy - fy) ** 2 > reach * reach) continue;
-        todo.push(ci);
-        if (!live.has(ci)) fresh = true;
-      }
-    }
-    const dist2 = (ci: number): number => ((ci % chunksX) - fx) ** 2 + (((ci / chunksX) | 0) - fy) ** 2;
-    let done = 0;
-    if (todo.length) {
-      infoCache.clear();
-      todo.sort((a, b) => dist2(a) - dist2(b));
-      const budget = fresh ? 30 : 7;
-      const t0 = performance.now();
-      for (const ci of todo) {
-        applyChunk(ci, buildChunk({ world, lib, mode, info: infoOf, cleared: onBattlefield, sceneryAge, real, voxels }, ci % chunksX, (ci / chunksX) | 0));
-        need[ci] = 0;
-        live.add(ci);
-        builtChunks++;
-        done++;
-        if (performance.now() - t0 > budget) break;
-      }
-    }
-    // now and then, free what has been left well behind
-    if (++streamFrame % 30 === 0) {
-      const keep = (reach + 3) ** 2;
-      for (const ci of live) {
-        if (dist2(ci) <= keep) continue;
-        const rec = chunks[ci];
-        if (rec) {
-          setMesh(rec, 'terrain', null);
-          setMesh(rec, 'decor', null);
-          setMesh(rec, 'blocks', null);
-          setMesh(rec, 'water', null);
-        }
-        chunks[ci] = undefined;
-        live.delete(ci);
-        need[ci] = 1;
-        done++;
-      }
-    }
-    if (done) {
-      fireLists = [];
-      for (const ci of live) {
-        const r = chunks[ci];
-        if (r && r.fires.length) fireLists.push(r.fires);
-      }
-      overlays.heightsChanged();
-    }
+  function freeChunk(i: number): void {
+    const rec = chunks[i];
+    if (!rec) return;
+    setMesh(rec, 'terrain', null);
+    setMesh(rec, 'decor', null);
+    setMesh(rec, 'blocks', null);
+    setMesh(rec, 'water', null);
+    chunks[i] = undefined;
+  }
+
+  function rebuildChunk(i: number): void {
+    applyChunk(i, buildChunk({ world, mode, info: infoOf, cleared: onBattlefield, sceneryAge, real, voxels }, i % chunksX, (i / chunksX) | 0));
   }
 
   function processDirty(): void {
-    if (stale) return processStream(stale);
-    const dirty = world.dirtyChunks;
-    if (dirty.size === 0) return;
+    view.set(rig);
     infoCache.clear();
-    const budget = builtChunks < chunksX * chunksY ? 38 : 7;
-    const t0 = performance.now();
-    const tx = rig.x / CHUNK - 0.5;
-    const ty = rig.y / CHUNK - 0.5;
-    let done = 0;
-    while (dirty.size > 0) {
-      let best = -1;
-      let bd = Infinity;
-      for (const ci of dirty) {
-        if (ci < 0 || ci >= chunksX * chunksY) {
-          dirty.delete(ci);
-          continue;
-        }
-        const dx = (ci % chunksX) - tx;
-        const dy = ((ci / chunksX) | 0) - ty;
-        const d = dx * dx + dy * dy;
-        if (d < bd) {
-          bd = d;
-          best = ci;
-        }
-      }
-      if (best < 0) break;
-      dirty.delete(best);
-      const g = buildChunk({ world, lib, mode, info: infoOf, cleared: onBattlefield, sceneryAge, real, voxels }, best % chunksX, (best / chunksX) | 0);
-      applyChunk(best, g);
-      builtChunks++;
-      done++;
-      if (performance.now() - t0 > budget) break;
+    if (!stream.process(rig, rebuildChunk, freeChunk) && !fieldChanged) return;
+    fieldChanged = false;
+    fireLists.length = 0;
+    placements.length = 0;
+    for (const i of stream.visible) {
+      const rec = chunks[i];
+      if (!rec) continue;
+      if (rec.fires.length) fireLists.push(rec.fires);
+      if (rec.props.length) placements.push(rec.props);
     }
-    if (done) {
-      fireLists = [];
-      for (const r of chunks) if (r && r.fires.length) fireLists.push(r.fires);
-      overlays.heightsChanged();
-    }
+    scenery.update(view, rig.zoom, placements, life, fields.length ? nearField : undefined);
+    if (stream.terrainChanged) overlays.heightsChanged();
   }
 
   // ---------------------------------------------------------------- dirtying from sim events
@@ -306,7 +250,12 @@ export function createRenderer(ctx: Ctx): RendererApi {
   }
   function subscribe(): void {
     const ev = ctx.events;
-    unsubs.push(ev.on('effect', (spec) => effects.spawn(spec)));
+    unsubs.push(ev.on('battleStep', (b) => playback.record(b)));
+    unsubs.push(ev.on('effect', (spec) => {
+      // The strategic battle signal invents a dust cloud and arrows at the
+      // field centre. Close up, only show effects from the actual formations.
+      if (spec.kind !== 'battle' || rig.zoom <= CARD_ZOOM_MAX) effects.spawn(spec);
+    }));
     unsubs.push(ev.on('settlementTransferred', (e) => {
       dirtySettlement(world.settlements.get(e.settlementId));
       dirtyRealm(e.toRealmId);
@@ -314,7 +263,6 @@ export function createRenderer(ctx: Ctx): RendererApi {
     }));
     unsubs.push(ev.on('settlementCultureChanged', (e) => dirtySettlement(world.settlements.get(e.settlementId))));
     unsubs.push(ev.on('cultureEraAdvanced', (e) => {
-      if (techAgeOfEra(e.era) === 0) return; // pre-industrial eras look alike
       for (const s of world.settlements.values()) if (dominant(s.cultures) === e.cultureId) dirtySettlement(s);
     }));
     unsubs.push(ev.on('settlementReligionChanged', (e) => dirtySettlement(world.settlements.get(e.settlementId))));
@@ -348,8 +296,12 @@ export function createRenderer(ctx: Ctx): RendererApi {
   blitMat.uniforms.uNear.value = CAM_NEAR;
   blitMat.uniforms.uFar.value = CAM_FAR;
 
+  // Keep the colour, depth and outline work at art resolution. The compositor scales the final
+  // pixels once, instead of running the same fragment shader up to sixteen times per art pixel.
   function pickPixelScale(wd: number): number {
-    return wd < 1000 ? 2 : wd > 2900 ? 4 : 3;
+    if (settings.quality === 'fast') return Math.max(3, Math.ceil(wd / 640), Math.round(lastDpr * 2.4));
+    if (settings.quality === 'fine') return Math.max(1, Math.ceil(wd / 1600), Math.round(lastDpr));
+    return Math.max(2, Math.ceil(wd / 960), Math.round(lastDpr * 1.5));
   }
 
   let lastCw = -1;
@@ -357,6 +309,7 @@ export function createRenderer(ctx: Ctx): RendererApi {
   let lastDpr = -1;
 
   function resize(): void {
+    backdropReady = false;
     if (!container || !canvas || !glr) return;
     const dpr = window.devicePixelRatio || 1;
     lastCw = container.clientWidth;
@@ -365,9 +318,13 @@ export function createRenderer(ctx: Ctx): RendererApi {
     const wd = Math.max(1, Math.floor(container.clientWidth * dpr));
     const hd = Math.max(1, Math.floor(container.clientHeight * dpr));
     const ps = pickPixelScale(wd);
-    glr.setPixelRatio(1);
-    glr.setSize(wd, hd, false);
+    rig.density = lastDpr * (lastCw < 900 ? 2 : 3) / ps;
     rig.setViewport(wd, hd, ps);
+    glr.setSize(rig.wa, rig.ha, false);
+    canvas.style.width = (rig.wa * ps / dpr) + 'px';
+    canvas.style.height = (rig.ha * ps / dpr) + 'px';
+    canvas.style.left = (Math.round((wd - rig.wa * ps) / 2) / dpr) + 'px';
+    canvas.style.top = (Math.round((hd - rig.ha * ps) / 2) / dpr) + 'px';
     if (!rt || rt.width !== rig.wa || rt.height !== rig.ha) {
       if (rt) rt.dispose();
       const half = glr.extensions.has('EXT_color_buffer_float') || glr.extensions.has('EXT_color_buffer_half_float');
@@ -385,7 +342,7 @@ export function createRenderer(ctx: Ctx): RendererApi {
     }
   }
 
-  const cssPerArt = (): number => (canvas && container ? (rig.ps * container.clientWidth) / Math.max(1, canvas.width) : 1);
+  const cssPerArt = (): number => rig.ps / lastDpr;
 
   // ---------------------------------------------------------------- selection
   let selRef: EntityRef | null = null;
@@ -420,7 +377,8 @@ export function createRenderer(ctx: Ctx): RendererApi {
           break;
         }
         case 'battle': {
-          // a ring of tiles at the battlefield radius
+          if (playback.watching?.id === ref.id) break;
+          // A ring of tiles at the battlefield radius in the strategic view.
           const b = world.battles.get(ref.id);
           if (b) {
             tiles = [];
@@ -444,30 +402,22 @@ export function createRenderer(ctx: Ctx): RendererApi {
   }
 
   // ---------------------------------------------------------------- picking & projection
-  const gp = { x: 0, z: 0 };
+  const picker = new TerrainPicker(world, rig);
   const so = { x: 0, y: 0 };
 
   function clientToArt(clientX: number, clientY: number, out: { x: number; y: number }): boolean {
-    if (!canvas) return false;
-    const r = canvas.getBoundingClientRect();
+    if (!container) return false;
+    const r = container.getBoundingClientRect();
     if (r.width < 1) return false;
-    const k = canvas.width / r.width / rig.ps;
+    const k = 1 / cssPerArt();
     out.x = (clientX - r.left - r.width / 2) * k;
     out.y = -(clientY - r.top - r.height / 2) * k;
     return true;
   }
 
-  function pickTile(clientX: number, clientY: number): TilePos | null {
+  function pickTile(clientX: number, clientY: number, buildings = false): TilePos | null {
     if (!clientToArt(clientX, clientY, so)) return null;
-    const top = MAX_HEIGHT * HEIGHT_STEP + 0.3;
-    for (let y = top; y >= BASE_Y; y -= 0.13) {
-      rig.groundFromScreen(so.x, so.y, y, gp);
-      const tx = Math.round(gp.x);
-      const tz = Math.round(gp.z);
-      if (tx < 0 || tz < 0 || tx >= W || tz >= H) continue;
-      if (y <= topY(world, tz * W + tx)) return { x: tx, y: tz };
-    }
-    return null;
+    return picker.pick(so.x, so.y, buildings ? scenery : undefined);
   }
   rig.planeYAt = (cx, cy) => {
     const t = pickTile(cx, cy);
@@ -482,10 +432,47 @@ export function createRenderer(ctx: Ctx): RendererApi {
 
   // ---------------------------------------------------------------- API
   const api: RendererApi = {
+    configure(next) {
+      backdropReady = false;
+      const qualityChanged = settings.quality !== next.quality;
+      settings = { ...next };
+      rig.reducedMotion = !settings.motion;
+      blitMat.uniforms.uShade.value = settings.shadows && settings.quality !== 'fast' ? 1 : 0;
+      if (labels) labels.root.hidden = !settings.labels;
+      if (qualityChanged) resize();
+    },
+    setLabelObstacles(bounds) {
+      backdropReady = false;
+      if (labels) labels.obstacles = bounds;
+    },
+    setInput({ blocked, painting }) {
+      if (blocked !== undefined) {
+        covered = blocked;
+        backdropReady = false;
+        rig.setBlocked(blocked);
+      }
+      if (painting !== undefined) rig.painting = painting;
+    },
+    navigate(action) {
+      if (action === 'home') {
+        rig.setRotation(0);
+        rig.setZoom(homeZoom);
+        rig.focus(home.x, home.y, true);
+      } else if (action === 'left' || action === 'right') rig.rotate(action === 'left' ? -1 : 1);
+      else rig.zoomAt(action === 'in' ? 1 : -1);
+    },
+    viewCorners() {
+      const hw = rig.wd / (2 * rig.ps), hh = rig.hd / (2 * rig.ps);
+      return [[-hw, hh], [hw, hh], [hw, -hh], [-hw, -hh]].map(([u, v]) => {
+        const p = rig.groundFromScreen(u, v, rig.lookY, { x: 0, z: 0 });
+        return { x: p.x, y: p.z };
+      });
+    },
     mount(el) {
       container = el;
       canvas = document.createElement('canvas');
-      canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block;image-rendering:pixelated;touch-action:none;outline:none';
+      canvas.style.cssText = 'position:absolute;display:block;image-rendering:pixelated;touch-action:none;outline:none';
+      el.style.overflow = 'hidden';
       el.appendChild(canvas);
       glr = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', alpha: false });
       glr.outputColorSpace = THREE.SRGBColorSpace;
@@ -496,29 +483,65 @@ export function createRenderer(ctx: Ctx): RendererApi {
       rig.attach(canvas);
       subscribe();
       markAllDirty(world);
-      // initial view
-      let fx = (W - 1) / 2;
-      let fy = (H - 1) / 2;
-      for (const s of world.settlements.values()) {
-        fx = s.x;
-        fy = s.y;
-        break;
-      }
-      rig.x = fx;
-      rig.y = fy;
-      rig.zoomIdx = DEFAULT_ZOOM;
+      home = openingView(world);
+      rig.focus(home.x, home.y, true);
+      rig.zoomIdx = voxels ? 3 : world.geo?.kind === 'local' ? 5 : world.settlements.size
+        ? (el.clientWidth < 600 ? DEFAULT_ZOOM - 1 : DEFAULT_ZOOM) : 4;
+      homeZoom = rig.zoomIdx;
       mounted = true;
       resize();
     },
 
-    render(dtIn) {
+    watchBattle(id) {
+      playback.watch(id);
+      battlefield.highlight = null;
+      if (labels) labels.highlight = null;
+    },
+    highlightRegiment(id) {
+      const b = playback.watching;
+      battlefield.highlight = b && id !== null ? { field: b.id, regiment: id } : null;
+      if (labels) labels.highlight = id;
+    },
+    pickRegiment(x, y, battleId) {
+      const b = battleId === undefined ? playback.watching : playback.view(battleId);
+      if (!b || b.endTick !== null || !clientToArt(x, y, so)) return null;
+      return labels?.pick(x, y, b.id) ?? battlefield.pick(b, rig, so.x, so.y, 12 / cssPerArt());
+    },
+    battleView: (id) => playback.view(id),
+    battleTimeline: () => playback.timeline(),
+    battleReview: () => playback.review(),
+    seekBattle(position) {
+      backdropReady = false;
+      const b = playback.watching;
+      if (!b || !playback.timeline()) return;
+      playback.seek(position);
+      battlefield.rewind(b.id);
+      effects.clearTransient();
+    },
+    focusBattle(b, bounds, fit, regiment = null) {
+      const target = battleCamera(rig, b, bounds, cssPerArt(), fit, regiment);
+      if (!fit && Math.hypot(target.x - rig.x, target.y - rig.y) < (regiment === null ? 0.52 : 0.015)) return false;
+      if (fit) rig.setZoom(target.zoom);
+      rig.focus(target.x, target.y, false, target.elevation);
+      return true;
+    },
+
+    render(dtIn, daysPerSecond = 3) {
       if (!mounted || !glr || !canvas || !rt) return;
       if (container && (container.clientWidth !== lastCw || container.clientHeight !== lastCh || (window.devicePixelRatio || 1) !== lastDpr)) resize();
+      // A paused menu needs only the last complete map image. Keep draining
+      // the chunk queue on startup and redraw after edits, resize or settings changes.
+      const backdrop = covered && daysPerSecond === 0;
+      if (backdrop && backdropReady && !stream.busy && !world.dirtyChunks.size) return;
+      backdropReady = backdrop;
       const dt = Math.max(0, Math.min(0.1, dtIn));
       time += dt;
       rig.tick(dt);
       setLightFromYaw(shared, rig.yaw);
-      shared.uTime.value = time;
+      if (settings.motion) shared.uTime.value = time;
+      if (mode === 'terrain' && settings.motion && !real && !voxels) {
+        seasonWeights(shared.uSeason.value, world.tick, daysPerSecond);
+      } else shared.uSeason.value.set(0, 0);
 
       // periodic refresh of data-driven map modes
       if (mode === 'population' || mode === 'unrest') {
@@ -529,12 +552,21 @@ export function createRenderer(ctx: Ctx): RendererApi {
           for (let ci = popCycle; ci < chunksX * chunksY; ci += 6) world.dirtyChunks.add(ci);
         }
       }
+      // Map fights, Watch and replay share a clock. Limit visual time at
+      // fast-forward speeds so short-lived poses and effects stay legible.
+      const battleDt = dt * Math.min(4, daysPerSecond / WATCH_TPS);
+      battleTime += battleDt;
+      playback.advance(dt, daysPerSecond);
       syncBattlefields();
       processDirty();
-      battlefield.update(dt, time, rig);
+      const detailed = rig.zoom > CARD_ZOOM_MAX;
+      scenery.cutAway(world, rig.yaw, playback.fields);
+      battlefield.update(battleDt, battleTime, rig, playback.fields, playback.usesSteps);
+      playback.visible(battlefield.labels, detailed);
       if (labels) labels.battles = battlefield.labels;
-      movers.update(dt, time);
-      flames.update(world, fireLists, time);
+      movers.update(dt, time, rig.zoom, settings.motion);
+      flames.update(world, fireLists, time, playback.finishing);
+      life.update(time, settings.motion && settings.quality !== 'fast' && mode === 'terrain' && !voxels && !real && rig.zoom >= 24);
       if (selRef) {
         selTimer += dt;
         if (selTimer > 1.2) {
@@ -545,22 +577,20 @@ export function createRenderer(ctx: Ctx): RendererApi {
       overlays.setPpu(rig.ppu);
       overlays.update(time, ringTarget && movers.pose(ringTarget.type, ringTarget.id, ringPose) ? ringPose : null);
       effects.update({ dt, camera: rig.camera, groundY });
-      const sh = effects.shake();
+      const sh = settings.motion ? effects.shake() : 0;
       rig.prepare(sh ? (Math.random() - 0.5) * 2 * sh : 0, sh ? (Math.random() - 0.5) * 2 * sh : 0);
 
       glr.setRenderTarget(rt);
-      glr.clear();
       glr.render(scene, rig.camera);
       glr.setRenderTarget(null);
       const u = blitMat.uniforms;
       u.uArt.value.set(rt.width, rt.height);
-      u.uDev.value.set(rig.wd, rig.hd);
-      u.uShift.value.set(rig.shiftX, rig.shiftY);
-      u.uPS.value = rig.ps;
-      u.uFlash.value = effects.flash();
+      const shift = 'translate(' + (-rig.shiftX / lastDpr) + 'px,' + (rig.shiftY / lastDpr) + 'px)';
+      if (canvas.style.transform !== shift) canvas.style.transform = shift;
+      u.uFlash.value = settings.motion ? effects.flash() : 0;
       u.uGrad.value = 1.732 / rig.ppu;
       glr.render(blitScene, blitCam);
-      labels?.update(mode);
+      if (settings.labels) labels?.update(mode, detailed, playback.watching);
     },
 
     resize,
@@ -578,36 +608,38 @@ export function createRenderer(ctx: Ctx): RendererApi {
     },
 
     setSelection(ref) {
+      backdropReady = false;
       selRef = ref;
       selTimer = 0;
       refreshSelection();
     },
 
     focus(x, y, instant) {
+      backdropReady = false;
       rig.focus(x, y, !!instant);
     },
 
     getCamera(): CameraState {
-      return { x: rig.x, y: rig.y, zoom: rig.zoomIdx, rotation: rig.rotation };
+      return { x: rig.x, y: rig.y, zoom: rig.zoomIdx, rotation: rig.rotation, elevation: rig.lookY };
     },
 
     setCamera(s) {
+      backdropReady = false;
       if (s.zoom !== undefined) rig.setZoom(s.zoom);
       if (s.rotation !== undefined) {
         rig.setRotation(s.rotation);
         rig.rotAnim = rig.rotTarget;
       }
-      if (s.x !== undefined) rig.x = s.x;
-      if (s.y !== undefined) rig.y = s.y;
-      rig.focus(rig.x, rig.y, true);
+      if (s.x !== undefined || s.y !== undefined) rig.focus(s.x ?? rig.x, s.y ?? rig.y, true);
+      if (s.elevation !== undefined && Number.isFinite(s.elevation)) rig.lookY = s.elevation;
     },
 
     tileToScreen(x, y) {
-      if (!canvas) return null;
+      if (!container) return null;
       const tx = Math.max(0, Math.min(W - 1, Math.round(x)));
       const ty = Math.max(0, Math.min(H - 1, Math.round(y)));
       rig.screenOffset(x, topY(world, ty * W + tx), y, so);
-      const r = canvas.getBoundingClientRect();
+      const r = container.getBoundingClientRect();
       const k = cssPerArt();
       const px = r.left + r.width / 2 + so.x * k;
       const py = r.top + r.height / 2 - so.y * k;
@@ -624,8 +656,11 @@ export function createRenderer(ctx: Ctx): RendererApi {
       rig.detach();
       labels?.dispose();
       movers.dispose();
+      scenery.dispose();
+      lib.dispose();
       battlefield.dispose();
       flames.dispose();
+      life.dispose();
       overlays.dispose();
       effects.dispose();
       for (const rec of chunks) {
@@ -638,8 +673,10 @@ export function createRenderer(ctx: Ctx): RendererApi {
       chunkGroup.clear();
       terrainMat.dispose();
       decorMat.dispose();
+      sceneryMat.dispose();
       objMat.dispose();
       waterMat.dispose();
+      (blitScene.children[0] as THREE.Mesh).geometry.dispose();
       blitMat.dispose();
       rt?.dispose();
       rt = null;

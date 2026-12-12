@@ -99,21 +99,26 @@ export function bond(m: M, a: Character, b: Character, kind: 'friend' | 'rival' 
 /** Monthly upkeep: decay persistent opinions and let friendships / rivalries form in the court. */
 export function relationStep(m: M, c: Character): void {
   const { world, rng } = m;
-  for (const k in c.relations) {
-    const r = c.relations[k];
+  // Sparse integer properties are expensive to enumerate every month. Membership changes only
+  // when a new relation forms, an opinion decays away or a dead character is pruned.
+  let ids = m.relationKeys.get(c);
+  if (!ids) {
+    ids = Object.keys(c.relations).map(Number);
+    m.relationKeys.set(c, ids);
+  }
+  let keep = 0;
+  for (const id of ids) {
+    const r = c.relations[id];
+    if (!r) continue;
     r.opinion *= 0.99;
     if (Math.abs(r.opinion) < 1) r.opinion = 0;
-    if (r.kind === 'none' && r.opinion === 0) {
-      delete c.relations[k];
-      continue;
-    }
-    const other = world.characters.get(+k);
-    if (!other) {
-      delete c.relations[k];
-      continue;
-    }
-    if (other.deathTick !== null && r.kind !== 'nemesis' && world.tick - other.deathTick > 1800) delete c.relations[k];
+    const other = world.characters.get(id);
+    if ((r.kind === 'none' && !r.opinion) || !other ||
+        (other.deathTick !== null && r.kind !== 'nemesis' && world.tick - other.deathTick > 1800)) {
+      delete c.relations[id];
+    } else ids[keep++] = id;
   }
+  ids.length = keep;
   if (c.realmId === null || ageYears(m, c) < ADULT_AGE || !rng.chance(0.02)) return;
   const court = courtOf(m, c.realmId);
   if (court.length < 2) return;

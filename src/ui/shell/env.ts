@@ -3,9 +3,10 @@
 import type { Ctx, PowerCategory, RendererApi } from '../../core/api';
 import type { App } from '../../core/app';
 import type { TilePos, World } from '../../core/types';
+import type { Presentation } from './preferences';
 import type { UiShell } from '../contract';
 
-export type MenuKind = 'main' | 'newworld' | 'earth' | 'save' | 'load' | 'help' | 'welcome';
+export type MenuKind = 'sandbox' | 'trial' | 'main' | 'newworld' | 'earth' | 'save' | 'load' | 'help' | 'welcome' | 'find' | 'settings';
 
 export interface ToolsApi {
   armed(): string | null;
@@ -38,6 +39,10 @@ export interface LedgerApi {
 export interface BattlesApi {
   /** Enter watch mode on a battle (switching target if already watching). */
   watch(id: number): void;
+  /** In Watch mode, pick a drawn regiment or follow one from the roster. */
+  pick(clientX: number, clientY: number): boolean;
+  track(regiment: number): void;
+  pan(): void;
   /** Watch the largest active battle; false if none. */
   watchLargest(): boolean;
   /** Leave watch mode (restores speed/zoom/selection, always clears the watch speed). */
@@ -66,6 +71,7 @@ export interface Hud {
   listen(target: EventTarget, type: string, fn: (e: any) => void, opts?: AddEventListenerOptions | boolean): void;
   /** Register a function to run on dispose. */
   onDispose(fn: () => void): void;
+  presentation: Presentation;
   tools: ToolsApi;
   menus: MenusApi;
   ledger: LedgerApi;

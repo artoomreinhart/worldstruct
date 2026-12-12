@@ -1,30 +1,12 @@
-// Minimap: 1 px per tile terrain/mode colouring (ImageData), overlay canvas with settlements + camera marker.
+// The terrain image is sampled at most twice the displayed size. Markers always use exact world coordinates.
 
-import { Biome, MAX_HEIGHT, SEA_LEVEL, SNOW_LEVEL, Structure } from '../../core/constants';
+import { Biome, Structure } from '../../core/constants';
 import { dominant, topLiege } from '../../core/util';
 import { h } from '../dom';
+import { shade, terrainColor } from './atlas';
 import type { Hud } from './env';
 
-const WIDTH_PX = 200;
-
-const BIOME_RGB: Record<number, number> = {
-  [Biome.Ocean]: 0x1c3a6a,
-  [Biome.Coast]: 0x2f6ba3,
-  [Biome.Lake]: 0x3b80c4,
-  [Biome.Beach]: 0xe3d49a,
-  [Biome.Grassland]: 0x6fae4a,
-  [Biome.Forest]: 0x2f7a3c,
-  [Biome.Rainforest]: 0x1f6b3a,
-  [Biome.Savanna]: 0xb7b153,
-  [Biome.Desert]: 0xe0c070,
-  [Biome.Steppe]: 0xa8b36a,
-  [Biome.Taiga]: 0x3f6f5f,
-  [Biome.Tundra]: 0x9fb0a0,
-  [Biome.Ice]: 0xeaf2f8,
-  [Biome.Mountain]: 0x8a8680,
-  [Biome.Swamp]: 0x4d6b4a,
-  [Biome.Wasteland]: 0x5a4538,
-};
+const MAX_WIDTH = 182;
 
 export interface Minimap {
   refresh(): void;
@@ -38,29 +20,43 @@ export function createMinimap(hud: Hud): Minimap {
   const { world, renderer } = hud;
   const W = world.width;
   const H = world.height_;
-  const dispH = Math.round((WIDTH_PX * H) / W);
+  const WIDTH_PX = Math.max(12, Math.round(Math.min(MAX_WIDTH, 145 * W / H)));
+  const dispH = Math.max(10, Math.min(145, Math.round((WIDTH_PX * H) / W)));
+  const bw = Math.min(W, WIDTH_PX * 2), bh = Math.min(H, dispH * 2);
+  const sample = new Uint32Array(bw * bh);
+  for (let y = 0; y < bh; y++) {
+    const row = Math.floor((y + 0.5) * H / bh) * W;
+    for (let x = 0; x < bw; x++) sample[y * bw + x] = row + Math.floor((x + 0.5) * W / bw);
+  }
 
-  const base = h('canvas', { class: 'ws-pixel ws-mm-base', attrs: { width: String(W), height: String(H) }, style: `width:${WIDTH_PX}px;height:${dispH}px` });
+  const base = h('canvas', { class: 'ws-pixel ws-mm-base', attrs: { width: String(bw), height: String(bh) }, style: `width:${WIDTH_PX}px;height:${dispH}px` });
   const over = h('canvas', { class: 'ws-mm-over', attrs: { width: String(WIDTH_PX), height: String(dispH) }, style: `width:${WIDTH_PX}px;height:${dispH}px` });
   const bctx = base.getContext('2d')!;
   const octx = over.getContext('2d')!;
-  const img = bctx.createImageData(W, H);
+  const img = bctx.createImageData(bw, bh);
   const px = new Uint32Array(img.data.buffer);
 
-  const collapseBtn = h('button', { class: 'ws-btn ws-btn-icon ws-mm-toggle', text: '▾' });
+  const collapseBtn = h('button', { class: 'ws-btn ws-btn-icon ws-mm-toggle', attrs: { 'aria-label': 'Toggle minimap' }, text: '▾' });
   const mapBox = h('div', { class: 'ws-mm-map', style: `width:${WIDTH_PX}px;height:${dispH}px` }, base, over);
   const modeLabel = h('span', { class: 'ws-label ws-dim', text: '' });
   const panel = h(
     'div',
     { class: 'ws-minimap ws-panel' },
-    h('div', { class: 'ws-mm-head' }, h('span', { class: 'ws-label', text: 'World map' }), modeLabel, collapseBtn),
+    h('div', { class: 'ws-mm-head' }, h('span', { class: 'ws-label', text: world.name, title: 'World map' }), modeLabel, collapseBtn),
     mapBox,
   );
+  if (window.innerWidth < 760 || window.innerHeight < 580) {
+    panel.classList.add('is-collapsed');
+    collapseBtn.textContent = '▴';
+  }
+  collapseBtn.setAttribute('aria-expanded', String(!panel.classList.contains('is-collapsed')));
   hud.root.appendChild(panel);
   hud.onDispose(() => panel.remove());
   hud.shell.tooltip(collapseBtn, 'Collapse / expand the minimap');
   collapseBtn.addEventListener('click', () => {
     const c = panel.classList.toggle('is-collapsed');
+    collapseBtn.setAttribute('aria-expanded', String(!c));
+    if (!c) { drawBuffer(); drawOverlay(); }
     collapseBtn.textContent = c ? '▴' : '▾';
   });
 
@@ -68,8 +64,8 @@ export function createMinimap(hud: Hud): Minimap {
   let dragging = -1;
   const navigate = (e: PointerEvent, instant: boolean): void => {
     const r = over.getBoundingClientRect();
-    const x = ((e.clientX - r.left) / r.width) * W;
-    const y = ((e.clientY - r.top) / r.height) * H;
+    const x = ((e.clientX - r.left) / r.width) * W - 0.5;
+    const y = ((e.clientY - r.top) / r.height) * H - 0.5;
     renderer.focus(Math.max(0, Math.min(W - 1, x)), Math.max(0, Math.min(H - 1, y)), instant);
     drawOverlay();
   };
@@ -102,24 +98,10 @@ export function createMinimap(hud: Hud): Minimap {
     const bl = (a & 255) * (1 - t) + (b & 255) * t;
     return (Math.round(r) << 16) | (Math.round(g) << 8) | Math.round(bl);
   };
-  const shade = (rgb: number, k: number): number => {
-    const r = Math.min(255, Math.round(((rgb >> 16) & 255) * k));
-    const g = Math.min(255, Math.round(((rgb >> 8) & 255) * k));
-    const b = Math.min(255, Math.round((rgb & 255) * k));
-    return (r << 16) | (g << 8) | b;
-  };
-
   const streetMap = world.geo?.kind === 'local';
-  function terrainColor(i: number): number {
-    const ht = world.height[i];
+  function mapColor(i: number): number {
+    let c = terrainColor(world, i);
     const biome = world.biome[i];
-    let c = BIOME_RGB[biome] ?? 0xff00ff;
-    if (ht < SEA_LEVEL) {
-      return shade(c, 0.7 + (ht / SEA_LEVEL) * 0.45);
-    }
-    if (ht >= SNOW_LEVEL && biome === Biome.Mountain) c = 0xf0f4f8;
-    else if (world.river[i] > 0) c = 0x4f93d1;
-    else c = shade(c, 0.78 + ((ht - SEA_LEVEL) / (MAX_HEIGHT - SEA_LEVEL)) * 0.55);
     if (streetMap && biome > Biome.Lake) {
       // a real place: its streets and buildings are the map
       const st = world.structure[i];
@@ -131,7 +113,7 @@ export function createMinimap(hud: Hud): Minimap {
 
   let lastMode = '';
   let dirty = true;
-  let sinceBuf = 99;
+  let lastTick = -1, drawnAt = -Infinity;
 
   function drawBuffer(): void {
     const mode = renderer.getMapMode();
@@ -176,17 +158,20 @@ export function createMinimap(hud: Hud): Minimap {
     };
 
     const owner = world.owner;
-    const n = W * H;
-    for (let i = 0; i < n; i++) {
-      let c = terrainColor(i);
+    for (let p = 0; p < sample.length; p++) {
+      const i = sample[p];
+      let c = mapColor(i);
       if (mode !== 'terrain') {
         const sid = owner[i];
         const mc = sid >= 0 ? colorOfSettlement(sid) : -1;
         c = mc >= 0 ? mix(shade(c, 0.9), mc, 0.62) : shade(c, 0.55);
       }
-      px[i] = rgbaOf(c);
+      px[p] = rgbaOf(c);
     }
     bctx.putImageData(img, 0, 0);
+    drawnAt = performance.now();
+    lastTick = world.tick;
+    dirty = false;
   }
 
   function drawOverlay(): void {
@@ -217,15 +202,19 @@ export function createMinimap(hud: Hud): Minimap {
       octx.fillStyle = '#fff2c8';
       octx.fillRect(bx - 1, by - 1, 2, 2);
     }
-    const cam = renderer.getCamera();
-    const cx = Math.round(cam.x * sx);
-    const cy = Math.round(cam.y * sy);
+    const corners = renderer.viewCorners();
+    octx.beginPath();
+    for (const p of corners) octx.lineTo((p.x + 0.5) * sx, (p.y + 0.5) * sy);
+    octx.closePath();
     octx.lineWidth = 3;
-    octx.strokeStyle = '#000';
-    octx.strokeRect(cx - 8.5, cy - 6.5, 17, 13);
+    octx.strokeStyle = '#102134';
+    octx.stroke();
     octx.lineWidth = 1;
-    octx.strokeStyle = '#fff';
-    octx.strokeRect(cx - 8.5, cy - 6.5, 17, 13);
+    octx.strokeStyle = '#fff4d2';
+    octx.stroke();
+    const cam = renderer.getCamera();
+    octx.fillStyle = '#ffd36b';
+    octx.fillRect(Math.round((cam.x + 0.5) * sx) - 1, Math.round((cam.y + 0.5) * sy) - 1, 3, 3);
   }
 
   return {
@@ -236,13 +225,9 @@ export function createMinimap(hud: Hud): Minimap {
       if (!panel.classList.contains('is-collapsed')) drawOverlay();
     },
     refresh() {
-      sinceBuf++;
       if (panel.classList.contains('is-collapsed')) return;
-      if (dirty || renderer.getMapMode() !== lastMode || sinceBuf >= 4) {
-        dirty = false;
-        sinceBuf = 0;
-        drawBuffer();
-      }
+      const elapsed = performance.now() - drawnAt;
+      if (renderer.getMapMode() !== lastMode || (dirty && elapsed > 150) || (lastTick !== world.tick && elapsed >= 950)) drawBuffer();
       drawOverlay();
     },
   };

@@ -80,7 +80,7 @@ export function applyDevParams(hud: Hud, openLedgerTab: (tab?: string) => void):
     any = true;
     const kind = ui === 'menu' ? 'main' : ui;
     if (ui === 'ledger') openLedgerTab(q.get('tab') ?? undefined);
-    else if (['main', 'newworld', 'earth', 'save', 'load', 'help', 'welcome'].includes(kind)) hud.menus.open(kind as any);
+    else if (['main', 'newworld', 'earth', 'save', 'load', 'help', 'welcome', 'find', 'settings'].includes(kind)) hud.menus.open(kind as any);
   }
   if (q.get('savetest') === 'fake' || q.get('savetest') === 'fakesave') {
     any = true;

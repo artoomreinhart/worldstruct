@@ -119,6 +119,7 @@ describe('war results', () => {
     const k = twoRealms();
     const war: any = {
       id: 5000,
+      cb: { kind: 'conquest', targetSettlementIds: [] },
       attackerId: k.me.id,
       defenderId: k.them.id,
       attackers: [k.me.id],

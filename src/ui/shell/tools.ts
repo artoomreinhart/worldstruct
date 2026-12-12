@@ -38,6 +38,8 @@ export function createTools(hud: Hud, toasts: Toasts): Tools {
   let downAt: { x: number; y: number } | null = null;
   let moved = false;
   let stroking = false;
+  let pendingTouch = false;
+  const fingers = new Set<number>();
   let lastUse = 0;
 
   const notify = (): void => subs.forEach((cb) => cb());
@@ -45,7 +47,7 @@ export function createTools(hud: Hud, toasts: Toasts): Tools {
   const radiusOf = (def: PowerDef): number => clamp(radii.get(def.id) ?? def.radius, def.minRadius, def.maxRadius);
 
   function paintCursor(): void {
-    if (!hoverTile) return renderer.setCursor(null);
+    if (!hoverTile || hud.root.hidden) return renderer.setCursor(null);
     const def = defOf();
     if (!def) return renderer.setCursor(hoverTile, 0, 0xffffff);
     const r = def.target === 'entity' ? 0 : radiusOf(def);
@@ -72,14 +74,15 @@ export function createTools(hud: Hud, toasts: Toasts): Tools {
     hud.refresh();
   }
 
-  function inspectClick(clientX: number, clientY: number): void {
-    const tile = renderer.pickTile(clientX, clientY);
+  function inspectClick(clientX: number, clientY: number, tileOnly: boolean): void {
+    const tile = renderer.pickTile(clientX, clientY, true);
     if (!tile) return shell.select(null);
+    if (tileOnly) return shell.select({ type: 'tile', x: tile.x, y: tile.y });
+    const s = ctx.api.society.settlementAt(tile.x, tile.y);
     // a live battlefield wins over the armies/settlements around it, except a click exactly on a settlement's centre tile
     const field = battleAt(world, tile.x, tile.y);
     if (field) {
-      const at = ctx.api.society.settlementAt(tile.x, tile.y);
-      if (!(at && at.x === tile.x && at.y === tile.y)) return shell.select({ type: 'entity', ref: { type: 'battle', id: field.id } });
+      if (!(s && s.x === tile.x && s.y === tile.y)) return shell.select({ type: 'entity', ref: { type: 'battle', id: field.id } });
     }
     let best: EntityRef | null = null;
     let bestD = PICK_RADIUS;
@@ -90,7 +93,8 @@ export function createTools(hud: Hud, toasts: Toasts): Tools {
         best = { type: 'army', id: a.id };
       }
     }
-    for (const u of world.units.values()) {
+    // A passing animal must not intercept a click on a house.
+    if (!(s && world.structure[tile.y * world.width + tile.x])) for (const u of world.units.values()) {
       const d = Math.hypot(u.px - tile.x, u.py - tile.y);
       if (d < bestD) {
         bestD = d;
@@ -98,7 +102,6 @@ export function createTools(hud: Hud, toasts: Toasts): Tools {
       }
     }
     if (best) return shell.select({ type: 'entity', ref: best });
-    const s = ctx.api.society.settlementAt(tile.x, tile.y);
     if (s) {
       const cur = shell.selection();
       if (cur && cur.type === 'entity' && cur.ref.type === 'settlement' && cur.ref.id === s.id && world.realms.has(s.realmId)) {
@@ -109,8 +112,8 @@ export function createTools(hud: Hud, toasts: Toasts): Tools {
     shell.select({ type: 'tile', x: tile.x, y: tile.y });
   }
 
-  const endPointer = (): void => {
-    if (pointerId !== -1) {
+  const endPointer = (release = true): void => {
+    if (release && pointerId !== -1) {
       try {
         canvas.releasePointerCapture(pointerId);
       } catch {
@@ -119,17 +122,22 @@ export function createTools(hud: Hud, toasts: Toasts): Tools {
     }
     pointerId = -1;
     downAt = null;
+    pendingTouch = false;
     stroking = false;
   };
 
   hud.listen(canvas, 'pointerdown', (e: PointerEvent) => {
+    if (hud.root.hidden) return;
+    if (e.pointerType === 'touch') {
+      fingers.add(e.pointerId);
+      // Leave capture with the camera, which owns the gesture until both fingers lift.
+      if (fingers.size > 1) { endPointer(false); renderer.setCursor(null); return; }
+    }
     if (e.button !== 0 || pointerId !== -1) return;
     mouse = { x: e.clientX, y: e.clientY };
-    const t = renderer.pickTile(e.clientX, e.clientY);
-    if (t) {
-      hoverTile = t;
-      paintCursor();
-    }
+    const t = renderer.pickTile(e.clientX, e.clientY, !armed);
+    hoverTile = t;
+    paintCursor();
     pointerId = e.pointerId;
     downAt = { x: e.clientX, y: e.clientY };
     moved = false;
@@ -140,6 +148,7 @@ export function createTools(hud: Hud, toasts: Toasts): Tools {
     }
     const def = defOf();
     if (def && def.target === 'brush' && hoverTile) {
+      if (e.pointerType === 'touch') { pendingTouch = true; return; }
       stroking = true;
       lastUse = performance.now();
       useAt(def, hoverTile, true);
@@ -147,27 +156,44 @@ export function createTools(hud: Hud, toasts: Toasts): Tools {
   });
 
   hud.listen(canvas, 'pointermove', (e: PointerEvent) => {
+    if (hud.root.hidden || fingers.size > 1) return;
     mouse = { x: e.clientX, y: e.clientY };
     mouseDirty = true;
-    if (downAt && e.pointerId === pointerId && Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) > DRAG_PX) moved = true;
+    if (downAt && e.pointerId === pointerId && Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) > DRAG_PX) {
+      if (!moved && !armed) hud.battles.pan();
+      moved = true;
+      if (pendingTouch) {
+        pendingTouch = false;
+        const def = defOf();
+        if (def && hoverTile) {
+          stroking = true;
+          lastUse = performance.now();
+          useAt(def, hoverTile, true);
+        }
+      }
+    }
   });
 
   const up = (e: PointerEvent): void => {
+    fingers.delete(e.pointerId);
     if (e.pointerId !== pointerId) return;
     const wasClick = e.type === 'pointerup' && !moved;
     const def = defOf();
     const wasStroke = stroking;
+    const tap = pendingTouch;
     endPointer();
     if (!wasClick || wasStroke) return;
     if (def) {
       const t = renderer.pickTile(e.clientX, e.clientY);
-      if (t && def.target !== 'brush') useAt(def, t, true);
+      if (t && (tap || def.target !== 'brush')) useAt(def, t, true);
     } else {
-      inspectClick(e.clientX, e.clientY);
+      if (!e.shiftKey && hud.battles.pick(e.clientX, e.clientY)) return;
+      inspectClick(e.clientX, e.clientY, e.shiftKey);
     }
   };
   hud.listen(canvas, 'pointerup', up);
   hud.listen(canvas, 'pointercancel', up);
+  hud.listen(canvas, 'lostpointercapture', up);
 
   hud.listen(canvas, 'pointerleave', () => {
     if (pointerId !== -1) return;
@@ -175,7 +201,7 @@ export function createTools(hud: Hud, toasts: Toasts): Tools {
     hoverTile = null;
     renderer.setCursor(null);
   });
-  hud.listen(window, 'blur', endPointer);
+  hud.listen(window, 'blur', () => { fingers.clear(); endPointer(); });
 
   hud.onDispose(() => {
     endPointer();
@@ -188,8 +214,10 @@ export function createTools(hud: Hud, toasts: Toasts): Tools {
     arm(id) {
       if (id !== null && !powers.get(id)) return;
       if (id === armed) return;
+      endPointer();
       armed = id;
-      stroking = false;
+      mouseDirty = true;
+      renderer.setInput({ painting: !!armed });
       canvas.style.cursor = armed ? 'crosshair' : '';
       paintCursor();
       notify();
@@ -208,11 +236,16 @@ export function createTools(hud: Hud, toasts: Toasts): Tools {
     onChange: (cb) => void subs.push(cb),
     hover: () => hoverTile,
     update(dt) {
+      if (hud.root.hidden || hud.menus.isOpen() || hud.ledger.isOpen() || fingers.size > 1) {
+        if (pointerId !== -1) endPointer();
+        if (hoverTile) { mouse = null; hoverTile = null; renderer.setCursor(null); }
+        return;
+      }
       pickT += dt;
       if (mouse && (mouseDirty || pickT > 0.12)) {
         mouseDirty = false;
         pickT = 0;
-        const t = renderer.pickTile(mouse.x, mouse.y);
+        const t = renderer.pickTile(mouse.x, mouse.y, !armed);
         const changed = (t?.x ?? -1) !== (hoverTile?.x ?? -1) || (t?.y ?? -1) !== (hoverTile?.y ?? -1);
         if (changed) {
           hoverTile = t;

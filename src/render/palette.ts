@@ -31,17 +31,17 @@ export const TOP: RGB[][] = [];
 TOP[Biome.Ocean] = tri(0x2d5f80, 0x2a5877, 0x316585);
 TOP[Biome.Coast] = tri(0xc9b57e, 0xc0ad78, 0xd2bf88);
 TOP[Biome.Lake] = tri(0x5f8a78, 0x587f70, 0x679483);
-TOP[Biome.Beach] = tri(0xe6d79d, 0xdfcf93, 0xecdfab);
-TOP[Biome.Grassland] = tri(0x74b04c, 0x69a647, 0x80bb55);
-TOP[Biome.Forest] = tri(0x468f3d, 0x3f8538, 0x4d9944);
-TOP[Biome.Rainforest] = tri(0x2f8040, 0x2a7539, 0x358a47);
-TOP[Biome.Savanna] = tri(0xbcb44d, 0xb0a948, 0xc6bf5a);
+TOP[Biome.Beach] = tri(0xf0d692, 0xeace8c, 0xf1ddaa);
+TOP[Biome.Grassland] = tri(0x86b858, 0x7bb255, 0x93bf62);
+TOP[Biome.Forest] = tri(0x59964f, 0x4b894a, 0x65a352);
+TOP[Biome.Rainforest] = tri(0x328356, 0x27744c, 0x3e8b4c);
+TOP[Biome.Savanna] = tri(0xc9b557, 0xb9ab52, 0xd1bd62);
 TOP[Biome.Desert] = tri(0xe3c47c, 0xdbbc72, 0xeacd88);
 TOP[Biome.Steppe] = tri(0xa1b55c, 0x98ae56, 0xaac065);
 TOP[Biome.Taiga] = tri(0x4d8060, 0x477859, 0x558a68);
 TOP[Biome.Tundra] = tri(0xaebdaa, 0xa4b5a0, 0xbac7b5);
 TOP[Biome.Ice] = tri(0xeaf3f9, 0xdeedf6, 0xf4f9fc);
-TOP[Biome.Mountain] = tri(0x8e8d89, 0x83827f, 0x999792);
+TOP[Biome.Mountain] = tri(0x9295a4, 0x838998, 0xa5a6ad);
 TOP[Biome.Swamp] = tri(0x56744c, 0x4e6c45, 0x5f8056);
 TOP[Biome.Wasteland] = tri(0x70504a, 0x654741, 0x7b5a53);
 
@@ -67,9 +67,9 @@ export function naturalTop(biome: number, h: number, r1: number, r2: number): RG
 }
 
 // ---- cliff sides ----
-const SIDE_EARTH: RGB[] = [hexRGB(0x7f5d3c), hexRGB(0x714f33), hexRGB(0x634529), hexRGB(0x573d27)];
+const SIDE_EARTH: RGB[] = [hexRGB(0xa97750), hexRGB(0x956345), hexRGB(0x79503c), hexRGB(0x6b4741)];
 const SIDE_SAND: RGB[] = [hexRGB(0xcfaa68), hexRGB(0xbf9a5c), hexRGB(0xae8a52), hexRGB(0x9a7a46)];
-const SIDE_ROCK: RGB[] = [hexRGB(0x7f7f7d), hexRGB(0x727270), hexRGB(0x676767), hexRGB(0x5b5b5d)];
+const SIDE_ROCK: RGB[] = [hexRGB(0x868598), hexRGB(0x787c8d), hexRGB(0x6b6b80), hexRGB(0x5d6075)];
 const SIDE_ICE: RGB[] = [hexRGB(0xc3dcec), hexRGB(0xb1cde1), hexRGB(0xa0bfd6), hexRGB(0x8eafc8)];
 const SIDE_ASH: RGB[] = [hexRGB(0x4f3a37), hexRGB(0x45322f), hexRGB(0x3b2b29), hexRGB(0x312423)];
 const SIDE_SEABED: RGB[] = [hexRGB(0x3d6178), hexRGB(0x375870), hexRGB(0x315068), hexRGB(0x2b4860)];
@@ -121,7 +121,7 @@ export function sideColor(biome: number, level: number, depth: number, par: numb
   if (level >= SNOW_LEVEL && biome !== Biome.Ocean) c = mixRGB(c, SNOW_SHADE, 0.85);
   else if (biome === Biome.Mountain && level >= SNOW_LEVEL - 5) c = mixRGB(c, SNOW_SHADE, 0.3);
   // alternate strata a little so the layers read
-  return scaleRGB(c, ((level >> 1) & 1 ? 0.93 : 1.0) * (0.97 + par * 0.06));
+  return scaleRGB(c, ((level >> 1) & 1 ? 0.965 : 1.0) * (0.94 + par * 0.12));
 }
 
 /** Heat ramp for the population / unrest map modes. t in 0..1. */

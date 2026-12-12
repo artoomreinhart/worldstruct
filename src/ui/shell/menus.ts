@@ -6,12 +6,22 @@ import { BUILTIN_MAPS } from '../../core/maps';
 import type { SaveMeta } from '../../core/save';
 import { formatDate } from '../../core/util';
 import { h } from '../dom';
+import { icon, type IconName } from './icons';
+import { buildFind } from './find';
+import { createWorldPreview } from './world-preview';
+import { buildTrialSetup, trialDefaults } from './trial-setup';
+import { buildTrialScreen } from './trial-screen';
+import './trial.css';
 import { buildEarthMenu } from './earthmenu';
 import type { Hud, MenuKind, MenusApi } from './env';
 
-const PARENT: Partial<Record<MenuKind, MenuKind>> = { newworld: 'main', earth: 'main', save: 'main', load: 'main', help: 'main' };
+const PARENT: Partial<Record<MenuKind, MenuKind>> = { sandbox: 'main', trial: 'sandbox', newworld: 'main', earth: 'main', save: 'main', load: 'main', help: 'main', settings: 'main' };
 const TITLES: Record<MenuKind, string> = {
   main: 'Worldstruct',
+  sandbox: 'Battle Sandbox',
+  trial: 'Sandbox battle',
+  find: 'Find on map',
+  settings: 'Settings',
   newworld: 'New World',
   earth: 'The Real Earth',
   save: 'Save Game',
@@ -27,11 +37,20 @@ export function createMenus(hud: Hud): MenusApi & { welcomeIfFirstRun(): void } 
   const { app, world, shell } = hud;
   const layer = h('div', { class: 'ws-modal-layer', style: 'display:none' });
   hud.root.appendChild(layer);
-  hud.onDispose(() => layer.remove());
+  let disposeSection: (() => void) | undefined;
+  function clearSection(): void {
+    disposeSection?.();
+    disposeSection = undefined;
+  }
+  hud.onDispose(() => { clearSection(); layer.remove(); });
 
+  const trial = trialDefaults();
+  let fromMap = false;
+  const parentOf = (k: MenuKind) => k === 'sandbox' && fromMap ? undefined : PARENT[k];
   let kind: MenuKind | null = null;
   let prevSpeed = 1;
   let paused = false;
+  let previousFocus: HTMLElement | null = null;
 
   layer.addEventListener('pointerdown', (e) => {
     if (e.target === layer) api.close();
@@ -41,30 +60,55 @@ export function createMenus(hud: Hud): MenusApi & { welcomeIfFirstRun(): void } 
 
   function show(k: MenuKind): void {
     if (!paused) {
+      previousFocus = document.activeElement as HTMLElement | null;
+      hud.renderer.setInput({ blocked: true });
       paused = true;
       prevSpeed = app.getSpeed();
       app.setSpeed(0);
       hud.refresh();
     }
+    clearSection();
+    if (k === 'sandbox' && kind !== 'trial') fromMap = kind === null;
     kind = k;
-    const parent = PARENT[k];
+    const parent = parentOf(k);
     const body = h('div', { class: 'ws-modal-body ws-scroll' });
     const win = h(
       'div',
-      { class: `ws-modal ws-panel is-${k}` },
+      { class: 'ws-modal ws-panel is-' + k, attrs: { role: 'dialog', 'aria-modal': 'true', 'aria-label': TITLES[k] } },
       h(
         'div',
         { class: 'ws-panel-header' },
-        parent ? h('button', { class: 'ws-btn ws-btn-icon ws-modal-back', text: '‹', on: { click: () => show(parent) } }) : null,
+        parent ? h('button', { class: 'ws-btn ws-btn-icon ws-modal-back', attrs: { 'aria-label': 'Back' }, text: '‹', on: { click: () => show(parent) } }) : null,
         h('span', { class: 'ws-modal-title', text: TITLES[k] }),
         h('span', { class: 'ws-tb-spacer' }),
-        h('button', { class: 'ws-btn ws-btn-icon', text: '✕', on: { click: () => api.close() } }),
+        h('button', { class: 'ws-btn ws-btn-icon', attrs: { 'aria-label': 'Close menu' }, text: '✕', on: { click: () => api.close() } }),
       ),
       body,
     );
     layer.replaceChildren(win);
     layer.style.display = 'flex';
+    if (k !== 'find' && k !== 'trial') queueMicrotask(() => {
+      if (win.isConnected) (body.querySelector<HTMLElement>('button:not(:disabled),input:not(:disabled)') ??
+        win.querySelector<HTMLElement>('button'))?.focus({ preventScroll: true });
+    });
     switch (k) {
+      case 'sandbox':
+        return buildTrialSetup(body, trial, () => show('trial'));
+      case 'trial':
+        try {
+          buildTrialScreen(win, app, trial, () => show('sandbox'), () => api.close(), hud.presentation.battleCue, release => {
+            disposeSection = release;
+          });
+        } catch (error) {
+          console.error('[sandbox]', error);
+          show('sandbox');
+          toast('Could not start this battle. Try another field or seed.', 'bad');
+        }
+        return;
+      case 'settings':
+        return hud.presentation.settings(body);
+      case 'find':
+        return buildFind(body, hud);
       case 'main':
         return buildMain(body);
       case 'newworld':
@@ -86,9 +130,12 @@ export function createMenus(hud: Hud): MenusApi & { welcomeIfFirstRun(): void } 
     open: show,
     close() {
       if (kind === null) return;
+      clearSection();
       kind = null;
       layer.style.display = 'none';
       layer.replaceChildren();
+      hud.renderer.setInput({ blocked: hud.ledger.isOpen() });
+      if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true });
       if (paused) {
         paused = false;
         app.setSpeed(prevSpeed);
@@ -98,7 +145,7 @@ export function createMenus(hud: Hud): MenusApi & { welcomeIfFirstRun(): void } 
     isOpen: () => kind !== null,
     escape() {
       if (kind === null) return false;
-      const p = PARENT[kind];
+      const p = parentOf(kind);
       if (p) show(p);
       else api.close();
       return true;
@@ -119,26 +166,44 @@ export function createMenus(hud: Hud): MenusApi & { welcomeIfFirstRun(): void } 
       } catch {
         /* ignore */
       }
-      show('welcome');
+      const touch = matchMedia('(pointer: coarse)').matches;
+      const help = h('button', { class: 'ws-btn ws-guide-help', text: 'How to play', on: { click: () => {
+        guide.remove();
+        show('welcome');
+      } } });
+      const guide = h('div', { class: 'ws-guide ws-panel' },
+        h('span', { text: touch ? 'Drag to explore · Pinch to zoom · Tap to inspect' : 'Drag to explore · Scroll to zoom · Click to inspect' }),
+        help, h('button', { class: 'ws-btn ws-action', attrs: { 'aria-label': 'Dismiss tips' }, on: { click: () => guide.remove() } }, icon('close', 13)));
+      hud.root.appendChild(guide);
+      const timer = window.setTimeout(() => guide.remove(), 13000);
+      hud.listen(hud.renderer.canvas(), 'pointerdown', () => guide.remove(), { once: true });
+      hud.listen(hud.root, 'click', (e: Event) => { if (!guide.contains(e.target as Node)) guide.remove(); });
+      hud.listen(window, 'keydown', (e: KeyboardEvent) => {
+        if (!e.ctrlKey && !e.altKey && !e.metaKey && e.key !== 'Tab' && !guide.contains(e.target as Node)) guide.remove();
+      });
+      hud.onDispose(() => window.clearTimeout(timer));
     },
   };
 
   // ------------------------------------------------------------------ main
   function buildMain(body: HTMLElement): void {
-    const item = (label: string, icon: string, fn: () => void, primary = false): HTMLElement =>
-      h('button', { class: `ws-btn ws-menu-item${primary ? ' is-primary' : ''}`, on: { click: fn } }, h('span', { class: 'ws-ico', text: icon }), label);
+    const item = (label: string, glyph: IconName, fn: () => void, primary = false): HTMLElement =>
+      h('button', { class: 'ws-btn ws-menu-item' + (primary ? ' is-primary' : ''), attrs: { 'aria-label': label },
+        on: { click: fn } }, icon(glyph, 22), label);
     body.append(
       h('div', { class: 'ws-menu-logo', text: 'WORLDSTRUCT' }),
       h('div', { class: 'ws-menu-sub ws-dim', text: `${world.name} · ${formatDate(world.tick)}` }),
       h(
         'div',
         { class: 'ws-menu-list' },
-        item('Resume', '▶', () => api.close(), true),
-        item('New World', '🌍', () => show('newworld')),
-        item('Real Earth', '🌐', () => show('earth')),
-        item('Save', '💾', () => show('save')),
-        item('Load', '📂', () => show('load')),
-        item('Help', '❓', () => show('help')),
+        item('Resume', 'play', () => api.close(), true),
+        app.stageBattle ? item('Battle Sandbox', 'war', () => show('sandbox')) : null,
+        item('New World', 'terrain', () => show('newworld')),
+        item('Real Earth', 'map', () => show('earth')),
+        item('Save', 'scroll', () => show('save')),
+        item('Load', 'book', () => show('load')),
+        item('Settings', 'layers', () => show('settings')),
+        item('Help', 'bless', () => show('help')),
       ),
     );
   }
@@ -165,11 +230,12 @@ export function createMenus(hud: Hud): MenusApi & { welcomeIfFirstRun(): void } 
 
     const nameIn = h('input', { class: 'ws-input', attrs: { type: 'text', maxlength: '32', value: st.name } });
     nameIn.addEventListener('input', () => (st.name = nameIn.value));
-    const seedIn = h('input', { class: 'ws-input ws-input-seed', attrs: { type: 'number', min: '0', step: '1', value: String(st.seed) } });
-    seedIn.addEventListener('input', () => (st.seed = Math.max(0, Math.floor(Number(seedIn.value) || 0))));
+    const seedIn = h('input', { class: 'ws-input ws-input-seed', attrs: { type: 'number', min: '0', max: '4294967295', step: '1', value: String(st.seed) } });
+    seedIn.addEventListener('input', () => { st.seed = Math.max(0, Math.min(0xffffffff, Math.floor(Number(seedIn.value) || 0))); });
+    seedIn.addEventListener('change', () => { seedIn.value = String(st.seed); });
     const dice = h('button', {
       class: 'ws-btn ws-btn-icon',
-      text: '🎲',
+      attrs: { 'aria-label': 'Random seed' },
       on: {
         click: () => {
           st.seed = Math.floor(Math.random() * 2 ** 31);
@@ -177,9 +243,10 @@ export function createMenus(hud: Hud): MenusApi & { welcomeIfFirstRun(): void } 
         },
       },
     });
+    dice.append(icon('dice', 20));
     shell.tooltip(dice, 'Random seed');
 
-    const seg = <T extends string>(opts: Array<[T, string, string?]>, get: () => T, set: (v: T) => void): HTMLElement => {
+    const seg = <T extends string>(opts: Array<[T, string, string?]>, get: () => T, set: (v: T) => void) => {
       const wrap = h('div', { class: 'ws-seg' });
       const btns: Array<[T, HTMLElement]> = [];
       for (const [v, label, sub] of opts) {
@@ -191,23 +258,29 @@ export function createMenus(hud: Hud): MenusApi & { welcomeIfFirstRun(): void } 
         btns.push([v, b]);
         wrap.appendChild(b);
       }
-      const sync = (): void => btns.forEach(([v, b]) => b.classList.toggle('is-active', v === get()));
+      const sync = (): void => btns.forEach(([v, b]) => {
+        b.classList.toggle('is-active', v === get());
+        b.setAttribute('aria-pressed', String(v === get()));
+      });
       sync();
-      (wrap as any)._sync = sync;
-      return wrap;
+      return { wrap, sync };
     };
 
-    const tribesIn = h('input', { class: 'ws-input ws-input-num', attrs: { type: 'number', min: '1', max: '200', step: '1', value: String(st.tribes) } });
+    const tribesIn = h('input', { class: 'ws-input ws-input-num', attrs: { type: 'number', min: '0', max: '200', step: '1', value: String(st.tribes) } });
     tribesIn.addEventListener('input', () => {
       st.tribesTouched = true;
-      st.tribes = Math.max(1, Math.min(200, Math.floor(Number(tribesIn.value) || 1)));
+      st.tribes = Math.max(0, Math.min(200, Math.floor(Number(tribesIn.value) || 0)));
     });
+
+    tribesIn.addEventListener('change', () => { tribesIn.value = String(st.tribes); });
 
     // Any size from MIN_WORLD_DIM to MAX_WORLD_DIM per side: typing in the boxes switches to "Custom".
     const dimIn = (get: () => number): HTMLInputElement =>
-      h('input', { class: 'ws-input ws-input-num', attrs: { type: 'number', min: String(MIN_WORLD_DIM), max: String(MAX_WORLD_DIM), step: '16', value: String(get()) } }) as HTMLInputElement;
+      h('input', { class: 'ws-input ws-input-num', attrs: { type: 'number', min: String(MIN_WORLD_DIM), max: String(MAX_WORLD_DIM), step: '1', value: String(get()) } }) as HTMLInputElement;
     const widthIn = dimIn(() => st.width);
     const heightIn = dimIn(() => st.height);
+    widthIn.setAttribute('aria-label', 'World width');
+    heightIn.setAttribute('aria-label', 'World height');
     const sizeNote = h('div', { class: 'ws-dim ws-form-note' });
     const sizeChanged = (): void => {
       if (!st.tribesTouched) {
@@ -216,7 +289,7 @@ export function createMenus(hud: Hud): MenusApi & { welcomeIfFirstRun(): void } 
       }
       const big = st.width * st.height > WORLD_SIZES.large.width * WORLD_SIZES.large.height;
       sizeNote.textContent = big
-        ? 'Bigger than Large: takes longer to create, and the simulation slows down as the world fills with people.'
+        ? 'Larger maps take longer to create and simulate.'
         : `Any size from ${MIN_WORLD_DIM} to ${MAX_WORLD_DIM} tiles per side.`;
     };
     const customDim = (): void => {
@@ -224,7 +297,7 @@ export function createMenus(hud: Hud): MenusApi & { welcomeIfFirstRun(): void } 
       st.width = clampWorldDim(Number(widthIn.value));
       st.height = clampWorldDim(Number(heightIn.value));
       st.size = 'custom';
-      (sizeSeg as any)._sync();
+      sizeSeg.sync();
       sizeChanged();
     };
     for (const el of [widthIn, heightIn]) {
@@ -280,47 +353,62 @@ export function createMenus(hud: Hud): MenusApi & { welcomeIfFirstRun(): void } 
     const sandboxIn = h('input', { attrs: { type: 'checkbox' } });
     sandboxIn.addEventListener('change', () => (st.sandbox = sandboxIn.checked));
 
-    const row = (label: string, ...ctrl: Array<Node | null>): HTMLElement => h('div', { class: 'ws-form-row' }, h('span', { class: 'ws-label', text: label }), h('div', { class: 'ws-form-ctrl' }, ctrl));
+    const row = (label: string, ...ctrl: Array<Node | null>): HTMLElement => {
+      const controls = h('div', { class: 'ws-form-ctrl' }, ctrl);
+      const input = controls.querySelector('input:not([type=checkbox]), select');
+      if (input && !input.hasAttribute('aria-label')) input.setAttribute('aria-label', label);
+      return h('div', { class: 'ws-form-row' }, h('span', { class: 'ws-label', text: label }), controls);
+    };
+
+    const preview = createWorldPreview();
+    disposeSection = preview.dispose;
+    const settings = () => ({
+      seed: st.seed, width: st.width, height: st.height,
+      worldgen: { layout: st.layout, temperature: st.temperature, moisture: st.moisture, landFraction: st.land },
+    });
 
     const create = h('button', { class: 'ws-btn ws-menu-item is-primary', text: 'Create World' });
-    create.addEventListener('click', () => {
+    const form = h('div', { class: 'ws-form' },
+      row('Name', nameIn),
+      row('Seed', seedIn, dice),
+      row('Size', sizeSeg.wrap),
+      row('Width × height', widthIn, h('span', { class: 'ws-dim', text: '×' }), heightIn, sizeNote),
+      row('Layout', layoutSeg.wrap),
+      row('Starting age', eraIn),
+      row('Temperature', slider(-1, 1, 0.05, () => st.temperature, (v) => (st.temperature = v), (v) => climate(v, 'Cold', 'Temperate', 'Hot'))),
+      row('Moisture', slider(-1, 1, 0.05, () => st.moisture, (v) => (st.moisture = v), (v) => climate(v, 'Dry', 'Balanced', 'Wet'))),
+      row('Land', slider(0.2, 0.7, 0.01, () => st.land, (v) => (st.land = v), (v) => `${Math.round(v * 100)}%`)),
+      row('Peoples', tribesIn, h('span', { class: 'ws-dim', text: '0 for an empty world' })),
+      row('Sandbox', h('label', { class: 'ws-check' }, sandboxIn, h('span', { text: 'Unlimited divine power' }))),
+    );
+    body.append(h('div', { class: 'ws-world-setup ws-scroll' }, form, preview.node), create);
+    const refresh = (): void => preview.update(settings());
+    form.addEventListener('input', refresh);
+    form.addEventListener('click', refresh);
+    refresh();
+
+    create.addEventListener('click', async () => {
       const opts: NewGameOpts = {
-        seed: st.seed,
-        width: st.width,
-        height: st.height,
+        ...settings(),
         tribes: st.tribes,
         name: st.name.trim() || 'Terra Nova',
         sandbox: st.sandbox,
         startEra: st.startEra,
-        worldgen: { layout: st.layout, temperature: st.temperature, moisture: st.moisture, landFraction: st.land },
       };
       create.textContent = 'Creating world…';
-      (create as HTMLButtonElement).disabled = true;
-      hud.tools.arm(null);
+      create.disabled = true;
+      form.inert = true;
+      refresh();
+      opts.preview = await preview.current();
+      if (!body.isConnected) return;
+      // Let the disabled state paint before seeding cultures and building the first frame.
       window.setTimeout(() => {
+        if (!body.isConnected) return;
+        hud.tools.arm(null);
         api.restoreSpeed();
-        app.newGame(opts); // tears down and rebuilds this whole UI: nothing after this point
+        app.newGame(opts);
       }, 40);
     });
-
-    body.append(
-      h(
-        'div',
-        { class: 'ws-form' },
-        row('Name', nameIn),
-        row('Seed', seedIn, dice),
-        row('Size', sizeSeg),
-        row('Width × height', widthIn, h('span', { class: 'ws-dim', text: '×' }), heightIn, sizeNote),
-        row('Layout', layoutSeg),
-        row('Starting age', eraIn),
-        row('Temperature', slider(-1, 1, 0.05, () => st.temperature, (v) => (st.temperature = v), (v) => climate(v, 'Cold', 'Temperate', 'Hot'))),
-        row('Moisture', slider(-1, 1, 0.05, () => st.moisture, (v) => (st.moisture = v), (v) => climate(v, 'Dry', 'Balanced', 'Wet'))),
-        row('Land', slider(0.2, 0.7, 0.01, () => st.land, (v) => (st.land = v), (v) => `${Math.round(v * 100)}%`)),
-        row('Peoples', tribesIn, h('span', { class: 'ws-dim', text: 'starting tribes' })),
-        row('Sandbox', h('label', { class: 'ws-check' }, sandboxIn, h('span', { text: 'Unlimited divine power' }))),
-      ),
-      create,
-    );
   }
 
   // ------------------------------------------------------------------ save / load
@@ -484,12 +572,19 @@ export function createMenus(hud: Hud): MenusApi & { welcomeIfFirstRun(): void } 
       { class: 'ws-help-grid' },
       ...(
         [
-          [[ 'Right-drag' ], 'Pan the camera (or ', ['W', 'A', 'S', 'D'], ' / arrows)'],
-          [['Wheel'], 'Zoom in and out'],
+          [[ 'Drag' ], 'Pan in Inspect mode or right-drag (or ', ['W', 'A', 'S', 'D'], ' / arrows)'],
+          [['Wheel', '+', '−'], 'Zoom in and out, or pinch on touchscreens'],
+          [['/'], 'Find towns, realms, people, powers and coordinates'],
+          [['F', 'Home'], 'Focus selection or return to the opening view'],
+          [['H'], 'Hide or restore the interface'],
+          [['B'], 'Watch the largest battle or open Battle Sandbox in peacetime'],
+          [['Watch'], 'Click a formation or troop count to follow it. Click again for the whole field.'],
           [['Q', 'E'], 'Rotate the view'],
           [['Left-click'], 'Select, or use the armed power'],
+          [['Shift', 'Click'], 'Inspect a single tile, including buildings in town'],
           [['Space'], 'Pause / resume'],
           [['1', '…', '7'], 'Simulation speed (7 = maximum)'],
+          [['8', '9'], 'Battle pace on the map (1× or 0.5×)'],
           [['M'], 'Cycle map mode (terrain, political, culture, ...)'],
           [['L'], 'Open the ledger'],
           [['[', ']'], 'Smaller / larger brush'],

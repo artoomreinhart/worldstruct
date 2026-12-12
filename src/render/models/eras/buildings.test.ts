@@ -16,7 +16,7 @@ const UNLEVELLED = new Set<ModelKind>(['monument', 'tomb', 'ruin', 'banner', ...
 const AGES = [1, 2, 3, 4, 5];
 
 // Triangle budgets. The heaviest classic structure is about 960; houses get a tighter cap because a big
-// city merges hundreds of them into its chunk meshes.
+// city can have hundreds of houses visible at once.
 const MAX_TRIS = 1000;
 const MAX_HOUSE_TRIS = 750;
 const MAX_HOUSE_AVERAGE = 420;
@@ -31,7 +31,7 @@ function raw(kind: ModelKind, age: number, level: number, variant: number): THRE
   return b.build();
 }
 
-const trisOf = (g: THREE.BufferGeometry): number => g.getAttribute('position').count / 3;
+const trisOf = (g: THREE.BufferGeometry): number => (g.index?.count ?? g.getAttribute('position').count) / 3;
 
 /** Shape-and-colour fingerprint that ignores the per-build colour jitter. */
 function signature(g: THREE.BufferGeometry): string {
@@ -87,7 +87,8 @@ describe('era buildings and civilian vehicles', () => {
         for (const level of levelsOf(kind)) {
           for (let variant = 0; variant < lib.variants(kind); variant++) {
             total++;
-            if (Array.from(raw(kind, age, level, variant).getAttribute('tint').array).some((v) => v > 0.5)) tinted++;
+            const tint = raw(kind, age, level, variant).getAttribute('tint');
+            for (let i = 0; i < tint.count; i++) if (tint.getX(i) > 0.5) { tinted++; break; }
           }
         }
         if (tinted < total / 2) bad.push(`age ${age} ${kind}: ${tinted}/${total} tinted`);
@@ -111,8 +112,8 @@ describe('era buildings and civilian vehicles', () => {
         const sigs = [0, 1, 2, 3].map((level) => signature(raw(kind, age, level, 0)));
         expect(new Set(sigs).size, `age ${age} ${kind}`).toBeGreaterThanOrEqual(3);
       }
-      const houses = [0, 1, 2, 3].flatMap((level) => [0, 1].map((v) => signature(raw('house', age, level, v))));
-      expect(new Set(houses).size, `age ${age} houses`).toBe(8);
+      const houses = [0, 1, 2, 3].flatMap((level) => [0, 1, 2, 3].map((v) => signature(raw('house', age, level, v))));
+      expect(new Set(houses).size, `age ${age} houses`).toBe(16);
       for (const kind of ['monument', 'tomb', 'ruin'] as ModelKind[]) {
         const n = lib.variants(kind);
         const sigs = Array.from({ length: n }, (_, v) => signature(raw(kind, age, 1, v)));
@@ -124,7 +125,7 @@ describe('era buildings and civilian vehicles', () => {
 
   it('grows houses into a taller skyline with level and age', () => {
     const top = (age: number, level: number): number =>
-      Math.max(raw('house', age, level, 0).boundingBox!.max.y, raw('house', age, level, 1).boundingBox!.max.y);
+      Math.max(...[0, 1, 2, 3].map(v => raw('house', age, level, v).boundingBox!.max.y));
     for (const age of AGES) {
       for (let level = 1; level < 4; level++) expect(top(age, level), `age ${age} L${level}`).toBeGreaterThan(top(age, level - 1));
       expect(top(age, 3), `age ${age} skyline`).toBeGreaterThan(1.4);
@@ -133,7 +134,7 @@ describe('era buildings and civilian vehicles', () => {
 
   it('keeps the average house cheap', () => {
     for (const age of AGES) {
-      const all = [0, 1, 2, 3].flatMap((level) => [0, 1].map((v) => trisOf(raw('house', age, level, v))));
+      const all = [0, 1, 2, 3].flatMap((level) => [0, 1, 2, 3].map((v) => trisOf(raw('house', age, level, v))));
       expect(all.reduce((s, n) => s + n, 0) / all.length, `age ${age}`).toBeLessThanOrEqual(MAX_HOUSE_AVERAGE);
     }
   });

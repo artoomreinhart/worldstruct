@@ -27,9 +27,10 @@ function torso(b: VoxelBuilder, o: { helm?: number; mail?: boolean } = {}): void
   b.box(-1, 1, -1, 2, 2, 2, 0xffffff, 1);
   if (o.mail) b.box(-1, 2, -1, 2, 1, 2, STEEL_D);
   // no helmet colour given: a cloth cap in the realm colour (reads as the side from above)
-  if (o.helm === undefined) b.box(-1, 3, -1, 2, 1, 2, 0xffffff, 0.8);
+  if (o.helm === undefined) b.box(-1, 3, -1, 2, 1, 2, 0xffdfa0, 0.93);
   else b.box(-1, 3, -1, 2, 1, 2, o.helm);
-  b.decal('px', 1, -0.5, 3, 1, 0.55, SKIN);
+  b.decal('px', 1, -0.65, 3, 1.3, 0.68, SKIN);
+  b.decal('nx', -1, -1, 1.65, 2, 0.36, LEATHER);
 }
 
 const infantry: Gen = (b, a) => {
@@ -68,7 +69,8 @@ const archer: Gen = (b, a) => {
   const p = a.variant;
   legs(b, p);
   b.box(-1, 1, -1, 2, 2, 2, 0xffffff, 1);
-  b.box(-1, 3, -1, 2, 1, 2, 0xffffff, 0.8); // hood
+  b.box(-1, 3, -1, 2, 1, 2, 0x413439, 0.88); // hood
+  b.box(-1, 4, 0, 1, 1, 1, 0x463b36, 0.73);
   b.decal('px', 1, -0.5, 3, 1, 0.55, SKIN);
   b.box(-2, 1, 0, 1, 3, 1, WOOD_D); // quiver
   if (p === 2) {
@@ -86,7 +88,7 @@ const skirmisher: Gen = (b, a) => {
   const p = a.variant;
   legs(b, p, 0x5a4a38);
   b.box(-1, 1, -1, 2, 2, 2, 0xffffff, 0.85);
-  b.box(-1, 3, -1, 2, 1, 2, 0xffffff, 0.8); // cloth cap
+  b.box(-1, 3, -1, 2, 1, 2, 0x473b30, 0.82); // cloth cap
   b.decal('px', 1, -0.5, 3, 1, 0.55, SKIN);
   b.box(-2, 1, -1, 1, 2, 2, LEATHER); // satchel of javelins
   if (p === 2) {
@@ -227,17 +229,24 @@ const corpse: Gen = (b, a) => {
 };
 
 const regiment_banner: Gen = (b) => {
-  b.box(0, 0, 0, 1, 11, 1, WOOD_D); // pole
-  b.box(-1, 10, -1, 3, 1, 1, WOOD_D);
-  b.box(0, 11, 0, 1, 1, 1, GOLD); // finial
-  b.box(-1, 5, -2, 2, 5, 4, 0xffffff, 1); // standard (2 thick so it never turns edge-on)
-  b.box(-1, 4, -2, 2, 1, 1, 0xffffff, 1); // swallow tails
-  b.box(-1, 4, 1, 2, 1, 1, 0xffffff, 1);
-  b.box(0, 6, -1, 1, 3, 2, GOLD); // device
+  b.box(0, 0, 0, 1, 12, 1, WOOD_D);
+  b.box(-1, 11, -3, 2, 1, 6, GOLD);
+  b.box(0, 12, 0, 1, 1, 1, 0xffe9a7);
+  b.box(-1, 6, -3, 2, 5, 6, 0xffffff, 1);
+  b.box(-1, 5, -3, 2, 1, 2, 0xffffff, 1);
+  b.box(-1, 5, 1, 2, 1, 2, 0xffffff, 1);
+  for (const face of ['px', 'nx'] as const) {
+    const x = face === "px" ? 1 : -1;
+    b.decal(face, x, -1.7, 8, 3.4, 1, 0xffe6a0);
+    b.decal(face, x, -0.5, 7, 1, 3, 0xffe6a0);
+  }
 };
 
 const arrow: Gen = (b) => {
-  b.box(-1, 0, 0, 2, 1, 1, 0x2a1f16);
+  // A narrow streak with pale ends stays readable across trees and roofs.
+  b.box(-3, 0, 0, 5, 1, 1, 0x513525);
+  b.box(-4, 0, 0, 1, 1, 1, 0xe4d3a8);
+  b.box(2, 0, 0, 1, 1, 1, 0xd1d8de);
 };
 
 export const BATTLE_GENS: Partial<Record<ModelKind, Gen>> = {

@@ -8,7 +8,9 @@
 // Nothing here runs when world.battles is empty. All hot loops reuse pre-allocated pools.
 
 import * as THREE from 'three';
-import { MAX_TECH_AGE, PROJECTILE_KINDS, type ProjectileKind } from '../core/constants';
+import { BATTLE_STEPS_PER_DAY, Biome, MAX_TECH_AGE, PROJECTILE_KINDS, WATCH_TPS, type ProjectileKind } from '../core/constants';
+import { battleColors } from '../core/battle-colors';
+import { hash2 } from '../core/rng';
 import type { Battle, Regiment, RegimentKind, Volley, World } from '../core/types';
 import type { CameraRig } from './camera';
 import type { ModelKind, ModelLibrary } from './contract';
@@ -20,7 +22,7 @@ import { topY } from './terrain';
 
 // ---------------------------------------------------------------- tuning
 /** Largest regiment shows at most this many figures. */
-const FIGS_PER_BIG_REGIMENT = 36;
+const FIGS_PER_BIG_REGIMENT = 22;
 /** One battle shows at most this many figures. */
 const MAX_BATTLE_FIGS = 900;
 /** All battles together. */
@@ -34,6 +36,7 @@ const MAX_GLOW = 1600;
 /** At this many art-pixels per tile or fewer, regiments are drawn as flat unit cards. */
 export const CARD_ZOOM_MAX = 8;
 const CORPSE_FADE = 2.2;
+const STEP_SECONDS = 1 / (BATTLE_STEPS_PER_DAY * WATCH_TPS);
 
 /**
  * How a figure moves. `foot` covers men and horses; `wheel` guns and ground vehicles; `walker` mechs;
@@ -191,6 +194,10 @@ interface Reg {
   cap: number;
   files: number;
   ranks: number;
+  fileSpace: number;
+  rankSpace: number;
+  back: number;
+  hitAt: number;
   walkPh: number;
   shotAt: number;
   puffT: number;
@@ -240,6 +247,7 @@ interface Corpse {
 /** A missile in the air (or a beam being fired). */
 interface Shot {
   on: boolean;
+  bid: number;
   kind: ProjectileKind;
   /** age of the shooter: picks the model and the colour of its light */
   age: number;
@@ -278,7 +286,6 @@ const wrapPi = (a: number): number => {
 };
 const frac = (v: number): number => v - Math.floor(v);
 const lin3 = (c: RGB): RGB => [s2l(c[0]), s2l(c[1]), s2l(c[2])];
-const GREY_HEX = 0x9a9a9a;
 
 /** Flat unit cards for far zoom: outline, fill, facing marker. Three instanced boxes. */
 class CardSet {
@@ -375,6 +382,11 @@ class GlowSet {
     for (let i = 0; i < MAX_BITS; i++) {
       this.pool.push({ on: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, t: 0, life: 1, s0: 0, s1: 0, g: 0, tone: FLASH_TONE });
     }
+  }
+
+  clear(): void {
+    for (const bit of this.pool) bit.on = false;
+    this.live = 0;
   }
 
   /** Fraction of the particle pool in use. */
@@ -498,6 +510,9 @@ export class Battlefield {
   private corpseUsed = 0;
   private shots: Shot[] = [];
   private shotUsed = 0;
+  private fieldId = 0;
+  highlight: { field: number; regiment: number } | null = null;
+  private gold: RGB = [1, 0.73, 0.22];
   private puffBudget = 0;
   private blastBudget = 0;
   private time = 0;
@@ -513,10 +528,42 @@ export class Battlefield {
     }
     for (let i = 0; i < MAX_SHOTS; i++) {
       this.shots.push({
-        on: false, kind: 'arrow', age: 0, t: 0, T: 1, sx: 0, sz: 0, ex: 0, ez: 0, sy: 0, ey: 0, apex: 0, yaw: 0, dist: 1,
+        on: false, bid: 0, kind: 'arrow', age: 0, t: 0, T: 1, sx: 0, sz: 0, ex: 0, ez: 0, sy: 0, ey: 0, apex: 0, yaw: 0, dist: 1,
         r: 1, g: 1, b: 1, launched: false, trail: 0, heavy: false,
       });
     }
+  }
+
+  /** A click can hit a figure on either end of the line, including detached
+   * stragglers. Project the rendered positions, so hills and interpolation match. */
+  pick(b: Battle, rig: CameraRig, u: number, v: number, tolerance: number): number | null {
+    const bat = this.states.get(b.id);
+    if (!bat || bat.stamp !== this.stamp || b.endTick !== null) return null;
+    let best = Infinity, id: number | null = null;
+    const test = (reg: number, x: number, y: number, z: number, size: number) => {
+      rig.screenOffset(x, y, z, tmp2);
+      const d = (tmp2.x - u) ** 2 + (tmp2.y - v) ** 2;
+      if (d < best && d <= Math.max(tolerance, size * rig.ppu) ** 2) {
+        best = d;
+        id = reg;
+      }
+    };
+    for (const r of b.regiments) {
+      const rs = bat.regs.get(r.id);
+      if (!rs || r.state === 'gone' || rs.alive <= 0) continue;
+      if (bat.view === 1) {
+        test(r.id, rs.cx, this.hAt(rs.cx, rs.cy) + 0.1, rs.cy, r.frontage / 2);
+        continue;
+      }
+      const h = this.hAt(rs.bx, rs.by);
+      test(r.id, rs.bx, h + 0.31, rs.by, 0.17);
+      const big = isBig(rs.info);
+      for (let i = 0; i < rs.alive; i++) {
+        const f = rs.figs[i];
+        test(r.id, f.x, f.h + (big ? 0.19 : 0.1), f.y, big ? 0.24 : 0.12);
+      }
+    }
+    return id;
   }
 
   private unitBuckets(age: number, k: RegimentKind): Bucket[] {
@@ -537,8 +584,31 @@ export class Battlefield {
     return topY(w, iy * w.width + ix);
   }
 
+  // Pull ranks at the edge of a lake or the map back onto the same bank as their centre.
+  // The simulation constrains the centre alone. Keep each scatter offset on walkable ground.
+  private onLand(x: number, y: number): boolean {
+    const w = this.env.world, tx = Math.round(x), ty = Math.round(y);
+    return tx >= 0 && ty >= 0 && tx < w.width && ty < w.height_ && w.biome[ty * w.width + tx] > Biome.Lake;
+  }
+
+  private keepOnBank(p: { x: number; y: number }, rs: Reg, r: Regiment): void {
+    if (this.onLand(p.x, p.y)) return;
+    const dry = this.onLand(rs.cx, rs.cy);
+    const x = dry ? rs.cx : r.x, y = dry ? rs.cy : r.y;
+    let lo = 0, hi = 1;
+    const dx = p.x - x, dy = p.y - y;
+    for (let j = 0; j < 5; j++) {
+      const mid = (lo + hi) * 0.5;
+      if (this.onLand(x + dx * mid, y + dy * mid)) lo = mid;
+      else hi = mid;
+    }
+    p.x = x + dx * lo;
+    p.y = y + dy * lo;
+  }
+
   private figsFor(mpf: number, info: KindInfo, men: number): number {
-    return Math.max(2, Math.ceil(men / (mpf * info.per)));
+    const size = info.mounted ? info.per * 1.45 : info.per;
+    return men <= 1 ? Number(men > 0) : Math.max(2, Math.ceil(men / (mpf * size)));
   }
 
   private makeBat(b: Battle): Bat {
@@ -547,7 +617,9 @@ export class Battlefield {
     const limit = Math.max(80, Math.min(MAX_BATTLE_FIGS, MAX_TOTAL_FIGS - used));
     let maxStart = 1;
     for (const r of b.regiments) maxStart = Math.max(maxStart, r.startMen, r.men);
-    let mpf = Math.max(1, Math.ceil(maxStart / FIGS_PER_BIG_REGIMENT));
+    // Small campaign regiments should fill their ranks too. Keep the ratio
+    // continuous so adding one recruit never halves the visible formation.
+    let mpf = Math.max(1, maxStart / FIGS_PER_BIG_REGIMENT, Math.sqrt(maxStart) * 0.3);
     for (let guard = 0; guard < 60; guard++) {
       let total = 0;
       for (const r of b.regiments) total += this.figsFor(mpf, formationFor(r.age, r.kind), Math.max(r.startMen, r.men, 1));
@@ -555,7 +627,6 @@ export class Battlefield {
       mpf = Math.ceil(mpf * 1.15) + 1;
     }
     const bat: Bat = { id: b.id, stamp: 0, regs: new Map(), mpf, seen: new Int32Array(64), seenN: 0, seenPtr: 0, view: 0 };
-    for (const v of b.volleys) this.markSeen(bat, vkey(v));
     return bat;
   }
 
@@ -564,15 +635,17 @@ export class Battlefield {
     const info = formationFor(age, r.kind);
     const cap = this.figsFor(bat.mpf, info, Math.max(r.startMen, r.men, 1));
     const figs: Fig[] = [];
+    const seed = bat.id ^ Math.imul(r.id, 0x9e3779b1);
     for (let i = 0; i < cap; i++) {
       figs.push({
-        x: r.x, y: r.y, h: 0, ang: r.facing, seed: Math.random(), run: Math.random() - 0.3,
-        sx: (Math.random() - 0.5) * 2, sy: (Math.random() - 0.5) * 2, fireAt: -9,
+        x: r.x, y: r.y, h: 0, ang: r.facing, seed: hash2(seed, i, 1), run: hash2(seed, i, 2) - 0.3,
+        sx: hash2(seed, i, 3) * 2 - 1, sy: hash2(seed, i, 4) * 2 - 1, fireAt: -9,
       });
     }
     return {
       id: r.id, stamp: 0, kind: r.kind, age, info, cx: r.x, cy: r.y, face: r.facing, cf: Math.cos(r.facing), sf: Math.sin(r.facing), cvx: 0, cvy: 0, sp: 0,
-      figs, alive: cap, cap, files: 1, ranks: 1, walkPh: Math.random(), shotAt: -9, puffT: Math.random(), dis: 0, hex: -1, rgb: [1, 1, 1],
+      figs, alive: this.figsFor(bat.mpf, info, r.men), cap, files: 1, ranks: 1, fileSpace: info.fs, rankSpace: info.rs,
+      back: 0, hitAt: -9, walkPh: hash2(seed, 5), shotAt: -9, puffT: hash2(seed, 6), dis: 0, hex: -1, rgb: [1, 1, 1],
       stale: true, first: true, bx: r.x, by: r.y, gx: r.x, gy: r.y, gAng: r.facing, cardW: 1, cardD: 1,
     };
   }
@@ -593,42 +666,48 @@ export class Battlefield {
     const rank = (i / files) | 0;
     const fi = i - rank * files;
     const rowN = Math.min(files, Math.max(1, rs.alive - rank * files));
-    const lat = (fi - (rowN - 1) / 2) * rs.info.fs;
-    const depth = (rank - (rs.ranks - 1) / 2) * rs.info.rs;
+    const stagger = rs.ranks < 2 || rowN < 2 ? 0 : (rank % 2 === 1 ? 0.16 : -0.16);
+    const lat = (fi - (rowN - 1) / 2 + stagger) * rs.fileSpace;
+    const depth = (rank - (rs.ranks - 1) / 2) * rs.rankSpace;
     out.x = rs.cx - rs.cf * depth - rs.sf * lat;
     out.y = rs.cy - rs.sf * depth + rs.cf * lat;
   }
 
   private addCorpse(bid: number, x: number, y: number, rs: Reg, yaw: number): void {
+    // A rewind should give the same casualties and choreography. Keep cosmetic
+    // choices independent of the simulation RNG and the number of rendered frames.
+    let i = 0;
+    const random = () => hash2(rs.id ^ bid, rs.alive, ++i);
     const c = this.corpses[this.corpsePtr];
     this.corpsePtr = (this.corpsePtr + 1) % MAX_CORPSES;
     if (!c.on) this.corpseUsed++;
     const info = rs.info;
     c.on = true;
     c.bid = bid;
-    c.x = x + (Math.random() - 0.5) * 0.04;
-    c.y = y + (Math.random() - 0.5) * 0.04;
+    c.x = x + (random() - 0.5) * 0.04;
+    c.y = y + (random() - 0.5) * 0.04;
     c.z = this.hAt(x, y);
     c.age = rs.age;
-    c.scale = 1;
-    if (rs.age === 0) c.v = info.mounted ? (Math.random() < 0.55 ? 2 : 0) : Math.random() < 0.5 ? 0 : 1;
-    else if (info.wreck >= 0 && (!info.mounted || Math.random() < 0.55)) {
+    c.scale = info.mounted ? 0.78 : 0.83;
+    if (rs.age === 0) c.v = info.mounted ? (random() < 0.55 ? 2 : 0) : random() < 0.5 ? 0 : 1;
+    else if (info.wreck >= 0 && (!info.mounted || random() < 0.55)) {
       c.v = info.wreck;
       c.scale = info.wreckScale * info.size;
-    } else c.v = Math.random() < 0.5 ? 0 : 1;
+    } else c.v = random() < 0.5 ? 0 : 1;
     const wreck = rs.age >= 2 && c.v >= 2;
-    c.yaw = -yaw + (Math.random() - 0.5) * (wreck ? 1 : 1.6);
+    c.yaw = -yaw + (random() - 0.5) * (wreck ? 1 : 1.6);
     c.rgb = rs.rgb;
     c.fade = -1;
-    c.smoke = wreck && c.scale > 0.6 ? 6 + Math.random() * 10 : 0;
+    c.smoke = wreck && c.scale > 0.6 ? 6 + random() * 10 : 0;
   }
 
   private killOne(bat: Bat, rs: Reg, state: string): void {
     const n = rs.alive;
     if (n <= 0) return;
     let slot: number;
-    if (state === 'melee' || state === 'charging') slot = Math.floor(Math.random() * Math.random() * Math.min(n, rs.files * 2));
-    else slot = Math.floor(Math.random() * n);
+    const roll = hash2(rs.id, n, bat.id);
+    if (state === 'melee' || state === 'charging') slot = Math.floor(roll * hash2(rs.id, n, bat.id + 1) * Math.min(n, rs.files * 2));
+    else slot = Math.floor(roll * n);
     const f = rs.figs[slot];
     let x = f.x;
     let y = f.y;
@@ -669,13 +748,17 @@ export class Battlefield {
     return best;
   }
 
-  private spawnVolley(bat: Bat, time: number, v: Volley): void {
+  private spawnVolley(bat: Bat, time: number, v: Volley, elapsed: number): void {
+    const seed = vkey(v);
+    let index = 0;
+    const random = () => hash2(seed, ++index, bat.id);
     const kindName: ProjectileKind = v.proj && PROJECTILE_KINDS.includes(v.proj) ? v.proj : 'arrow';
-    // the nearest regiment to the muzzle point takes the "loosing" pose
-    const shooter = this.nearestReg(bat, v.fromX, v.fromY);
-    if (shooter) shooter.shotAt = time;
+    // Old records only have positions. Recent ones identify the exact units
+    // even if the lines have crossed since the simulation step.
+    const shooter = v.fromId === undefined ? this.nearestReg(bat, v.fromX, v.fromY) : bat.regs.get(v.fromId) ?? null;
+    if (shooter) shooter.shotAt = Math.max(shooter.shotAt, time - elapsed);
     if (bat.view !== 2) return;
-    const target = this.nearestReg(bat, v.toX, v.toY);
+    const target = v.toId === undefined ? this.nearestReg(bat, v.toX, v.toY) : bat.regs.get(v.toId) ?? null;
     const root = Math.sqrt(Math.max(1, v.count));
     const lobbed = !shooter || shooter.kind === 'archers';
     const count = (k: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, Math.round(root * k)));
@@ -690,16 +773,17 @@ export class Battlefield {
       default: n = count(1.5, 4, 36); spread = 1.4;
     }
     for (let k = 0; k < n; k++) {
-      const ex = v.toX + (Math.random() - 0.5) * spread;
-      const ez = v.toY + (Math.random() - 0.5) * spread;
-      let sx = v.fromX + (Math.random() - 0.5) * 0.8;
-      let sz = v.fromY + (Math.random() - 0.5) * 0.8;
+      const ex = v.toX + (random() - 0.5) * spread;
+      const ez = v.toY + (random() - 0.5) * spread;
+      let sx = v.fromX + (random() - 0.5) * 0.8;
+      let sz = v.fromY + (random() - 0.5) * 0.8;
       let sy = this.hAt(sx, sz) + 0.2;
       let fig: Fig | null = null;
-      // later weapons are seen to leave the muzzles of actual figures
-      if (kindName !== 'arrow' && shooter && !shooter.stale) {
+      // Use the ranks on screen for a new event. Older events reconstructed
+      // on a seek must keep their original departure point.
+      if (shooter && shooter.alive > 0 && !shooter.stale && elapsed <= STEP_SECONDS) {
         const front = Math.min(shooter.alive, Math.max(1, shooter.files * 2));
-        fig = shooter.figs[(Math.random() * front) | 0];
+        fig = shooter.figs[(random() * front) | 0];
         const d = Math.hypot(ex - fig.x, ez - fig.y) || 1;
         sx = fig.x + ((ex - fig.x) / d) * shooter.info.mf;
         sz = fig.y + ((ez - fig.y) / d) * shooter.info.mf;
@@ -711,35 +795,44 @@ export class Battlefield {
       const dist = a.dist;
       switch (kindName) {
         case 'bullet':
-          a.t = -Math.random() * 0.7;
+          a.t = -random() * 0.7;
           a.T = Math.max(0.1, dist / 13);
           a.apex = 0.015;
           break;
         case 'shell':
-          a.t = -Math.random() * 0.5;
-          a.T = lobbed ? 0.95 + Math.random() * 0.3 + dist * 0.04 : Math.max(0.16, dist / 10);
-          a.apex = lobbed ? Math.min(3, 0.7 + 0.28 * dist) * (0.9 + Math.random() * 0.2) : 0.05 + dist * 0.015;
+          a.t = -random() * 0.5;
+          a.T = lobbed ? 0.95 + random() * 0.3 + dist * 0.04 : Math.max(0.16, dist / 10);
+          a.apex = lobbed ? Math.min(3, 0.7 + 0.28 * dist) * (0.9 + random() * 0.2) : 0.05 + dist * 0.015;
           break;
         case 'rocket':
-          a.t = -k * 0.07 - Math.random() * 0.08;
-          a.T = lobbed ? 0.85 + Math.random() * 0.25 + dist * 0.04 : Math.max(0.3, dist / 6.5);
-          a.apex = lobbed ? Math.min(2.2, 0.45 + 0.2 * dist) * (0.8 + Math.random() * 0.4) : 0.1 + Math.random() * 0.12;
+          a.t = -k * 0.07 - random() * 0.08;
+          a.T = lobbed ? 0.85 + random() * 0.25 + dist * 0.04 : Math.max(0.3, dist / 6.5);
+          a.apex = lobbed ? Math.min(2.2, 0.45 + 0.2 * dist) * (0.8 + random() * 0.4) : 0.1 + random() * 0.12;
           break;
         case 'laser':
-          a.t = -Math.random() * 0.6;
+          a.t = -random() * 0.6;
           a.T = 0.3;
           a.apex = 0;
           break;
         case 'plasma':
-          a.t = -Math.random() * 0.55;
+          a.t = -random() * 0.55;
           a.T = Math.max(0.28, dist / (lobbed ? 5 : 7));
           a.apex = lobbed ? Math.min(1.8, 0.4 + 0.14 * dist) : 0.05;
           break;
         default:
-          a.t = -Math.random() * 0.3;
-          a.T = 0.7 + Math.random() * 0.4;
+          a.t = -random() * 0.3;
+          a.T = 0.7 + random() * 0.4;
           a.ey = this.hAt(ex, ez) + 0.08;
-          a.apex = Math.min(1.4, 0.22 + 0.17 * dist) * (0.85 + Math.random() * 0.3);
+          a.apex = Math.min(1.4, 0.22 + 0.17 * dist) * (0.85 + random() * 0.3);
+      }
+      if (elapsed > 0) {
+        a.t += elapsed;
+        a.launched = a.t >= 0;
+        if (a.t >= a.T) {
+          a.on = false;
+          this.shotUsed--;
+          continue;
+        }
       }
       if (fig) fig.fireAt = time - a.t;
     }
@@ -753,6 +846,7 @@ export class Battlefield {
     if (!a) return undefined;
     this.shotUsed++;
     a.on = true;
+    a.bid = this.fieldId;
     a.kind = k;
     a.age = shooter ? shooter.age : 0;
     a.sx = sx;
@@ -778,6 +872,7 @@ export class Battlefield {
 
   private shotPtr = 0;
   private freeShot(): number {
+    if (this.shotUsed === MAX_SHOTS) return MAX_SHOTS;
     for (let i = 0; i < MAX_SHOTS; i++) {
       const j = (this.shotPtr + i) % MAX_SHOTS;
       if (!this.shots[j].on) {
@@ -813,10 +908,27 @@ export class Battlefield {
   }
 
   // ---------------------------------------------------------------- per frame
-  update(dt: number, time: number, rig: CameraRig): void {
+  /** A seek is a discontinuity. Never carry a future casualty or effect back in time. */
+  rewind(id: number): void {
+    this.states.delete(id);
+    for (const c of this.corpses) if (c.on && c.bid === id) {
+      c.on = false;
+      this.corpseUsed--;
+    }
+    this.clearShots(id);
+    this.glow.clear();
+  }
+
+  private clearShots(id: number): void {
+    for (const shot of this.shots) if (shot.on && shot.bid === id) {
+      shot.on = false;
+      this.shotUsed--;
+    }
+  }
+
+  update(dt: number, time: number, rig: CameraRig, fields: readonly Battle[], usesSteps: boolean): void {
     const world = this.env.world;
-    const battles = world.battles;
-    if (battles.size === 0 && this.states.size === 0 && this.shotUsed === 0 && this.corpseUsed === 0 && this.glow.live === 0) {
+    if (fields.length === 0 && this.states.size === 0 && this.shotUsed === 0 && this.corpseUsed === 0 && this.glow.live === 0) {
       if (this.hadAny) {
         this.hadAny = false;
         this.activeArmies.clear();
@@ -846,25 +958,28 @@ export class Battlefield {
     const halfH = rig.hd / rig.ps / 2;
     let nl = 0;
 
-    for (const b of battles.values()) {
+    for (const b of fields) {
       let bat = this.states.get(b.id);
+      for (const s of b.sides) for (const id of s.armyIds) this.activeArmies.add(id);
+      this.fieldId = b.id;
+      // Only allocate figures for visible fields. Panning into a battle starts at its current strength.
+      const gy = this.hAt(b.x, b.y);
+      rig.screenOffset(b.x, gy, b.y, tmp2);
+      const margin = (b.radius + 2.5) * rig.ppu;
+      const on = Math.abs(tmp2.x) < halfW + margin && Math.abs(tmp2.y) < halfH + margin;
+      if (!on) continue;
+      const entering = !cards && bat?.view !== 2;
       if (!bat) {
         bat = this.makeBat(b);
         this.states.set(b.id, bat);
       }
       bat.stamp = stamp;
-      const active = b.endTick === null;
-      if (active) {
-        for (const s of b.sides) for (const id of s.armyIds) this.activeArmies.add(id);
-      }
-      // visibility
-      const gy = this.hAt(b.x, b.y);
-      rig.screenOffset(b.x, gy, b.y, tmp2);
-      const margin = (b.radius + 2.5) * rig.ppu;
-      const on = Math.abs(tmp2.x) < halfW + margin && Math.abs(tmp2.y) < halfH + margin;
-      bat.view = !on ? 0 : cards ? 1 : 2;
+      bat.view = cards ? 1 : 2;
 
-      // regiments
+      const dyes = battleColors(world, b);
+      const sampled = (!cards && usesSteps) || b !== world.battles.get(b.id);
+      // Initialise both lines before drawing either one. A fresh camera view
+      // needs its targets on the first frame, even if the world is paused.
       for (const r of b.regiments) {
         let rs = bat.regs.get(r.id);
         if (!rs || rs.kind !== r.kind || rs.age !== clampAge(r.age)) {
@@ -872,28 +987,31 @@ export class Battlefield {
           bat.regs.set(r.id, rs);
         }
         rs.stamp = stamp;
-        this.stepReg(b, bat, rs, r, dt, time);
       }
       for (const [id, rs] of bat.regs) if (rs.stamp !== stamp) bat.regs.delete(id);
+      for (const r of b.regiments) this.stepReg(bat, bat.regs.get(r.id)!, r, dt, time, sampled, dyes[r.side]);
 
-      // new volleys
-      for (const v of b.volleys) {
-        const k = vkey(v);
-        if (this.isSeen(bat, k)) continue;
-        this.markSeen(bat, k);
-        this.spawnVolley(bat, time, v);
+      // On first sight, zoom-in or seek, reconstruct just the arcs still in
+      // flight. Old impacts must not flash a second time.
+      if (entering && this.shotUsed) this.clearShots(b.id);
+      if (b.endTick === null) {
+        for (const v of b.volleys) {
+          const k = vkey(v);
+          if (!entering && this.isSeen(bat, k)) continue;
+          this.markSeen(bat, k);
+          const elapsed = entering ? Math.max(0, b.step - v.step) * STEP_SECONDS : 0;
+          if (elapsed < 2.5) this.spawnVolley(bat, time, v, elapsed);
+        }
       }
 
-      // label
-      if (active) {
-        let lb = this.labels[nl];
-        if (!lb) this.labels[nl] = lb = { text: '', x: 0, wy: 0, z: 0 };
-        nl++;
-        lb.text = '⚔ ' + b.name;
-        lb.x = b.x;
-        lb.z = b.y;
-        lb.wy = gy + (cards ? 0.45 : 1.15);
-      }
+      let lb = this.labels[nl];
+      if (!lb) this.labels[nl] = lb = { battle: b, text: '', x: 0, wy: 0, z: 0 };
+      nl++;
+      lb.battle = b;
+      lb.text = '⚔ ' + b.name;
+      lb.x = b.x;
+      lb.z = b.y;
+      lb.wy = gy + (cards ? 0.45 : 1.15);
     }
     this.labels.length = nl;
 
@@ -912,11 +1030,7 @@ export class Battlefield {
     this.glow.end();
   }
 
-  private stepReg(b: Battle, bat: Bat, rs: Reg, r: Regiment, dt: number, time: number): void {
-    const world = this.env.world;
-    // colour
-    const realm = world.realms.get(r.realmId);
-    const hex = realm ? realm.color : GREY_HEX;
+  private stepReg(bat: Bat, rs: Reg, r: Regiment, dt: number, time: number, sampled: boolean, hex: number): void {
     if (hex !== rs.hex) {
       rs.hex = hex;
       rs.rgb = lin3(hexRGB(hex));
@@ -924,7 +1038,7 @@ export class Battlefield {
     // smoothed centre & facing
     const dx = r.x - rs.cx;
     const dy = r.y - rs.cy;
-    if (rs.first || dx * dx + dy * dy > 4) {
+    if (rs.first || dx * dx + dy * dy > 4 || (dt === 0 && dx * dx + dy * dy > 1e-8)) {
       rs.cx = r.x;
       rs.cy = r.y;
       rs.face = r.facing;
@@ -936,7 +1050,7 @@ export class Battlefield {
       rs.gx = r.x;
       rs.gy = r.y;
     } else {
-      const k = 1 - Math.exp(-dt * 5.5);
+      const k = sampled ? 1 : 1 - Math.exp(-dt * 5.5);
       const ox = rs.cx;
       const oy = rs.cy;
       rs.cx += dx * k;
@@ -947,7 +1061,7 @@ export class Battlefield {
         rs.cvy += ((rs.cy - oy) / dt - rs.cvy) * kv;
         rs.sp = Math.hypot(rs.cvx, rs.cvy);
       }
-      rs.face += wrapPi(r.facing - rs.face) * (1 - Math.exp(-dt * 4.5));
+      rs.face += wrapPi(r.facing - rs.face) * (1 - Math.exp(-dt * (sampled ? 18 : 4.5)));
     }
     rs.cf = Math.cos(rs.face);
     rs.sf = Math.sin(rs.face);
@@ -955,24 +1069,25 @@ export class Battlefield {
     const st = r.state;
     // geometry
     const info = rs.info;
-    let files = Math.max(1, Math.round((r.frontage > 0 ? r.frontage : 1) / info.fs));
-    // a handful of machines form up wide and shallow; blocks of men keep some depth
+    const target = Math.min(rs.cap, this.figsFor(bat.mpf, info, r.men));
+    if (rs.alive > target) {
+      // Remove figures in their old slots, then close the gaps in the next formation.
+      rs.hitAt = time;
+      while (rs.alive > target) this.killOne(bat, rs, st);
+    }
     const big = isBig(info);
-    files = Math.min(Math.max(files, Math.ceil(rs.cap / (big ? 3 : 8))), Math.max(2, Math.ceil(rs.cap / (big ? 1.6 : 3))), rs.cap);
+    const spacing = info.fs * (big ? 1 : 1.38);
+    const width = Math.max(spacing, r.frontage);
+    const maxRanks = big ? 2 : info.mounted ? 3 : 4;
+    const files = Math.max(1, Math.min(rs.alive, Math.max(Math.ceil(rs.alive / maxRanks), Math.round(width / spacing))));
     rs.files = files;
     rs.ranks = Math.max(1, Math.ceil(rs.alive / files));
-    // casualties: figures fall where they stood
-    const target = r.men <= 0 ? 0 : Math.min(rs.cap, this.figsFor(bat.mpf, info, r.men));
-    while (rs.alive > target) this.killOne(bat, rs, st);
-    rs.ranks = Math.max(1, Math.ceil(rs.alive / files));
+    rs.fileSpace = Math.max(spacing * 0.93, Math.min(spacing * 1.25, width / files));
+    rs.rankSpace = info.rs * (big ? 1 : 1.32);
     if (st === 'gone' && r.men > 0) return; // left the field alive: not drawn (its dead stay)
 
     if (rs.alive <= 0) return;
     const view = bat.view;
-    if (view === 0) {
-      rs.stale = true;
-      return;
-    }
     if (view === 1) {
       rs.stale = true;
       this.drawCard(rs, r, time, dtZoom(this.cardZoom));
@@ -1010,6 +1125,9 @@ export class Battlefield {
       if (h > y0) y0 = h;
     }
     y0 += 0.05;
+    if (this.highlight?.field === this.fieldId && this.highlight.regiment === r.id) {
+      cs.add(0, cx, y0, cz, yaw, d0 + 0.26, 0.06, w0 + 0.26, this.gold);
+    }
     if (routing) {
       // broken into three dimmed fragments
       for (let k = -1; k <= 1; k++) {
@@ -1088,11 +1206,18 @@ export class Battlefield {
     if (walking) rs.walkPh += dt * freq * mo.stride;
     const lean = (routing ? 0.22 : charging ? 0.3 : pursuing ? 0.16 : walking ? 0.05 : 0) * mo.lean;
     const bobAmp = (routing ? 0.04 : charging ? 0.036 : pursuing ? 0.03 : 0.022) * mo.bob;
-    // machines in contact hang back so that deep, widely spaced ranks do not drive through the enemy
-    const back = big && (melee || shooting) ? Math.max(0, ((rs.ranks - 1) / 2) * info.rs - 0.3) : 0;
-    // flee direction
-    let fdx = -rs.cf;
-    let fdy = -rs.sf;
+    // Keep the front ranks either side of their contact point, even in deep formations.
+    const front = (rs.ranks - 1) * 0.5 * rs.rankSpace;
+    const gap = (big ? 0.22 : info.mounted ? 0.13 : 0.07);
+    const inContact = (melee || charging || shooting || pursuing) && tdist < front * 2 + gap * 2 + 0.12;
+    const shift = inContact ? Math.max(0, front + gap - tdist * 0.46) : 0;
+    rs.back += (shift - rs.back) * (snap ? 1 : 1 - Math.exp(-dt * (shift > rs.back ? 18 : 6)));
+    const back = rs.back;
+    const hitAge = time - rs.hitAt;
+    const recoil = hitAge >= 0 && hitAge < 0.29 ? Math.sin(Math.PI * hitAge / 0.29) : 0;
+    // Standstill, moving, and retreat headings all use the same movement convention.
+    let fdx = rs.cf;
+    let fdy = rs.sf;
     if (rs.sp > 0.04) {
       fdx = rs.cvx / rs.sp;
       fdy = rs.cvy / rs.sp;
@@ -1108,6 +1233,8 @@ export class Battlefield {
     const tShotBase = time - rs.shotAt;
     const rgb = rs.rgb;
     const wob = rs.walkPh;
+    const airborne = floats(gait);
+    const drawScale = info.size * (big ? 0.92 : info.mounted ? 0.78 : 0.83);
 
     for (let i = 0; i < alive; i++) {
       const f = rs.figs[i];
@@ -1125,6 +1252,7 @@ export class Battlefield {
       let ox = 0;
       let oy = 0;
       let lunge = 0;
+      let tilt = 0;
       if (walking) {
         const cyc = wob + f.seed * 0.35;
         pose = frac(cyc) < 0.5 ? 1 : 0;
@@ -1136,13 +1264,16 @@ export class Battlefield {
         oy = Math.cos(s * 1.3) * 0.004;
       }
       if (melee) {
-        const s = Math.sin(time * (4.2 + f.seed * 3) + f.seed * 31);
         if (rank < reach && (rank === 0 || f.seed < 0.65)) {
-          // guns and gun-carriers fire in short flashes rather than holding a blow
-          if (s > (rs.age >= 1 && big ? 0.72 : 0.1)) {
-            pose = 2;
-            lunge = (s - 0.1) * (rank === 0 ? 0.07 : 0.045) * mo.lunge;
-          } else pose = 0;
+          // Anticipation, a short contact pose, then a longer recovery. Each figure
+          // has its own cadence so the line moves in ripples, with space to recoil.
+          const u = frac(time * (0.82 + f.seed * 0.42) + f.seed * 7 + rank * 0.13);
+          const pull = u < 0.2 ? u * 5 : u < 0.3 ? (0.3 - u) * 10 : 0;
+          const thrust = u < 0.2 || u > 0.61 ? 0 : u < 0.31 ? (u - 0.2) / 0.11 : (0.61 - u) / 0.3;
+          const beat = thrust - 0.45 * pull;
+          pose = u >= 0.23 && u < (big ? 0.4 : 0.52) ? 2 : pull > 0.4 ? 1 : 0;
+          lunge = beat * (rank === 0 ? 0.082 : 0.04) * mo.lunge;
+          tilt = beat * 0.18 * mo.lean;
         } else {
           // rear ranks jostle
           ox += Math.sin(time * 9 + f.seed * 50) * 0.012 * mo.lunge;
@@ -1169,7 +1300,12 @@ export class Battlefield {
         ox += Math.sin(time * 1.3 + f.seed * 60) * drift;
         oy += Math.cos(time * 1.1 + f.seed * 47) * drift;
       }
-      if (lunge > 0) {
+      if (recoil && rank < 2 && f.seed < 0.7 && !routing) {
+        tilt -= recoil * 0.24 * mo.lean;
+        lunge -= recoil * 0.07 * mo.lunge;
+        if (recoil > 0.72) pose = 0;
+      }
+      if (lunge !== 0) {
         ox += tdx * lunge;
         oy += tdy * lunge;
       }
@@ -1179,12 +1315,15 @@ export class Battlefield {
       if (snap) {
         f.x = tx;
         f.y = ty;
-        f.h = this.hAt(tx, ty);
+        if (!airborne) this.keepOnBank(f, rs, r);
+        f.h = this.hAt(f.x, f.y);
       } else {
-        const kf = 1 - Math.exp(-dt * (4.5 + f.seed * 5));
+        const kf = 1 - Math.exp(-dt * ((melee ? 12 : 6) + f.seed * 5));
         f.x += (tx - f.x) * kf;
         f.y += (ty - f.y) * kf;
-        f.h += (this.hAt(f.x, f.y) - f.h) * kh;
+        if (!airborne) this.keepOnBank(f, rs, r);
+        const ground = this.hAt(f.x, f.y);
+        f.h = Math.max(ground, f.h + (ground - f.h) * kh);
       }
       // heading
       let ha = rs.face;
@@ -1192,14 +1331,26 @@ export class Battlefield {
       else if (pursuing) ha = rs.face + (f.seed - 0.5) * 0.5 * wobble;
       else if (melee || shooting || charging) ha = Math.atan2(tdy, tdx) + (f.seed - 0.5) * 0.25 * wobble;
       else ha = rs.face + Math.sin(time * 0.6 + f.seed * 30) * 0.06 * wobble;
-      f.ang += wrapPi(ha - f.ang) * kt;
-      bs.putPitch(fb[pose], f.x, f.h + bob, f.y, -f.ang, -lean, info.size, rgb);
+      f.ang += wrapPi(ha - f.ang) * (snap ? 1 : kt);
+      const scale = drawScale * (0.955 + 0.09 * f.seed);
+      bs.putPitch(fb[pose], f.x, f.h + bob, f.y, -f.ang, -lean - tilt, scale, rgb);
+    }
+
+    // A gold base stays with the selected figures even when their line breaks
+    // up. Reuse a single instanced card layer at the terrain height beneath them.
+    if (this.highlight?.field === this.fieldId && this.highlight.regiment === r.id) {
+      const width = Math.min(rs.fileSpace, 0.46);
+      const depth = Math.min(rs.rankSpace, 0.5);
+      for (let i = 0; i < rs.alive; i++) {
+        const f = rs.figs[i];
+        this.cards.add(0, f.x, this.hAt(f.x, f.y) + 0.016, f.y, -rs.face, depth, 0.013, width, this.gold);
+      }
     }
 
     // banner just behind the front rank
     const bk = 1 - Math.exp(-dt * 7);
     // men carry it just behind the front rank; among big machines it stands clear to the rear
-    const depthB = big ? ((rs.ranks - 1) / 2) * info.rs + 0.32 + back : (1.2 - (rs.ranks - 1) / 2) * info.rs;
+    const depthB = back + (big ? front + 0.32 : Math.min(front, rs.rankSpace * 1.2));
     const latB = big ? -0.18 : 0;
     const btx = rs.cx - rs.cf * depthB - rs.sf * latB;
     const bty = rs.cy - rs.sf * depthB + rs.cf * latB;
@@ -1210,12 +1361,16 @@ export class Battlefield {
       rs.bx += (btx - rs.bx) * bk;
       rs.by += (bty - rs.by) * bk;
     }
+    if (!airborne && !this.onLand(rs.bx, rs.by)) {
+      rs.bx = rs.figs[0].x;
+      rs.by = rs.figs[0].y;
+    }
     const bh = this.hAt(rs.bx, rs.by);
-    bs.putPitch(this.buckets.get('regiment_banner', 0, rs.age), rs.bx, bh, rs.by, -rs.face + Math.sin(time * 1.7 + rs.id) * 0.06, routing ? (rs.age === 0 ? -0.45 : -0.22) : Math.sin(time * 2.2 + rs.id) * 0.04, 1, rgb);
+    bs.putPitch(this.buckets.get('regiment_banner', 0, rs.age), rs.bx, bh, rs.by, -rs.face + Math.sin(time * 1.7 + rs.id) * 0.06, routing ? (rs.age === 0 ? -0.45 : -0.22) : Math.sin(time * 2.2 + rs.id) * 0.04, 0.87, rgb);
 
     // the general rides behind the line
     if (r.hasGeneral) {
-      const depthG = ((rs.ranks - 1) / 2) * info.rs + Math.min(0.52, 1.7 * info.rs) + 0.12 + back;
+      const depthG = front + Math.min(0.52, 1.7 * rs.rankSpace) + 0.12 + back;
       const gtx = rs.cx - rs.cf * depthG - rs.sf * 0.22;
       const gty = rs.cy - rs.sf * depthG + rs.cf * 0.22;
       if (snap) {
@@ -1226,7 +1381,11 @@ export class Battlefield {
         rs.gx += (gtx - rs.gx) * kg;
         rs.gy += (gty - rs.gy) * kg;
       }
-      rs.gAng += wrapPi((routing ? fleeAng : rs.face) - rs.gAng) * kt;
+      if (!airborne && !this.onLand(rs.gx, rs.gy)) {
+        rs.gx = rs.figs[alive - 1].x;
+        rs.gy = rs.figs[alive - 1].y;
+      }
+      rs.gAng += wrapPi((routing ? fleeAng : rs.face) - rs.gAng) * (snap ? 1 : kt);
       const gGait = GENERAL_GAIT[rs.age];
       let gp = 0;
       let gb = 0;
@@ -1237,16 +1396,16 @@ export class Battlefield {
       } else if (melee || charging) gp = Math.sin(time * 3 + rs.id) > 0.3 ? 2 : 0;
       if (gGait === 'hover') gb = 0.015 + (Math.sin(time * 1.8 + rs.id) + 1) * 0.012;
       const gLean = rs.age >= 2 ? 0 : lean * 0.5;
-      bs.putPitch(this.generalBuckets(rs.age)[gp], rs.gx, this.hAt(rs.gx, rs.gy) + gb, rs.gy, -rs.gAng, -gLean, 1, rgb);
+      bs.putPitch(this.generalBuckets(rs.age)[gp], rs.gx, this.hAt(rs.gx, rs.gy) + gb, rs.gy, -rs.gAng, -gLean, 0.93, rgb);
     }
 
     // clash feedback & dust (rate limited)
     rs.puffT -= dt;
-    if (rs.puffT <= 0 && this.puffBudget > 0 && this.env.fx.load() < 0.6) {
+    if (dt > 0 && rs.puffT <= 0 && this.puffBudget > 0 && this.env.fx.load() < 0.6) {
       if (melee) {
         rs.puffT = 0.35 + Math.random() * 0.55;
-        const lat = (Math.random() - 0.5) * files * info.fs * 0.9;
-        const fo = ((rs.ranks - 1) / 2) * info.rs + 0.1 - back;
+        const lat = (Math.random() - 0.5) * files * rs.fileSpace * 0.9;
+        const fo = front + 0.1 - back;
         const px = rs.cx + tdx * fo - tdy * lat;
         const py = rs.cy + tdy * fo + tdx * lat;
         // from the Modern age on, a close fight is a firefight rather than a clash of steel
@@ -1327,7 +1486,7 @@ export class Battlefield {
       const pitch = Math.atan2(dydu, a.dist);
       const bs = this.buckets;
       if (a.kind === 'arrow') {
-        bs.putPitch(bs.get('arrow', 0), x, y, z, a.yaw, pitch, 1.75, this.dark);
+        bs.putPitch(bs.get('arrow', 0), x, y, z, a.yaw, pitch, Math.min(0.85, Math.max(0.46, 18 / this.cardZoom)), WHITE_LIN);
         continue;
       }
       const scale = SHOT_SIZE[a.kind][a.heavy ? 1 : 0];
@@ -1440,8 +1599,9 @@ export class Battlefield {
   }
 }
 
-function vkey(v: { step: number; fromX: number; fromY: number; toX: number; toY: number }): number {
+function vkey(v: Volley): number {
   let h = Math.imul(v.step | 0, 73856093);
+  if (v.fromId !== undefined) return h ^ Math.imul(v.fromId, 19349663);
   h ^= Math.imul(Math.round(v.fromX * 8), 19349663);
   h ^= Math.imul(Math.round(v.fromY * 8), 83492791);
   h ^= Math.imul(Math.round(v.toX * 8) + 7, 0x9e3779b1);

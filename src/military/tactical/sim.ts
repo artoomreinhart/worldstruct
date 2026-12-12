@@ -4,8 +4,9 @@ import type { Rng } from '../../core/rng';
 import type { Battle, Regiment, World } from '../../core/types';
 import { clamp } from '../../core/util';
 import { ageEdge, agePower } from '../tech';
-import { overlapNorm } from './deploy';
-import { distToCentre, frontageFor, nearestStandable, standable, turnToward } from './field';
+import { dryPath } from './route';
+import { formationBodies, separateFormations } from './spacing';
+import { distToCentre, frontageFor, nearestStandable, turnToward, wrapAngle } from './field';
 import { aiArmourStrike, aiGuns, aiHarass, aiLine, aiLoose, aiRearm } from './modern';
 import {
   arrowsIn,
@@ -32,6 +33,7 @@ import {
   moveTo,
   nearestEnemy,
   pickShot,
+  reviewing,
   type Ctx,
   type StepResult,
 } from './steer';
@@ -51,22 +53,41 @@ function markGone(r: Regiment): void {
   if (r.men < 0) r.men = 0;
 }
 
-/** Pick a front-line target: nearest, favouring shooters, routers within reach, and enemies fighting friends. */
+/** Once a formation has broken, avoid drawing the entire line after it.
+ * Give priority to the two nearest pursuers, with a margin for an established chase. */
+function aheadInPursuit(S: Ctx, r: Regiment, target: Regiment, distance: number): number {
+  const limit = r.targetId === target.id ? distance - 0.25 : distance + 0.25;
+  if (limit < 0) return 0;
+  let ahead = 0;
+  for (const a of S.bySide[r.side]) {
+    if (a === r || a.state !== 'pursuing' || a.targetId !== target.id) continue;
+    if ((a.x - target.x) ** 2 + (a.y - target.y) ** 2 <= limit * limit) ahead++;
+  }
+  return ahead;
+}
+
+/** Prefer a free part of the line and keep the current matchup through small changes in distance. */
 function pickMeleeTarget(S: Ctx, r: Regiment): Regiment | null {
   const cur = byId(S, r.targetId);
   let best: Regiment | null = null;
   let bs = Infinity;
+  const f = S.fwd[r.side];
   for (const o of S.bySide[1 - r.side]) {
     if (!live(o)) continue;
-    let s = dist(r, o);
+    const d = dist(r, o);
+    const lateral = Math.abs((o.y - r.y) * f[0] - (o.x - r.x) * f[1]);
+    let s = d + Math.min(0.95, lateral * 0.38);
     if (isRouting(o)) {
-      if (s > 3.2 || r.morale < 40) continue;
-      s -= 0.9;
+      if (d > 3.2 || r.morale < 40) continue;
+      const ahead = aheadInPursuit(S, r, o, d);
+      if (ahead >= 2) continue;
+      s += (S.be.decidedWinner < 0 ? 0.6 : -0.9) + ahead * 0.88;
     }
     if (isMissile(o)) s -= 0.5;
     if (o.kind === 'cavalry' && r.kind === 'spearmen') s -= 0.4;
-    if (S.cons.get(o)?.some((x) => x.o.side === r.side && !isRouting(x.o))) s -= 0.5;
-    if (o === cur) s -= 0.35;
+    const engaged = S.cons.get(o);
+    if (engaged) s += 0.36 * Math.min(3, engaged.length);
+    if (o === cur) s -= reviewing(S.b, r) ? 0.56 : 1.16;
     if (s < bs) {
       bs = s;
       best = o;
@@ -118,7 +139,14 @@ function aiFront(S: Ctx, r: Regiment, e: RegExt): void {
     r.state = 'holding';
     return;
   }
-  const mv = moveTo(S, r, tgt.x, tgt.y, cohesion(S, r, d));
+  // Carry the deployment lanes forward, then bend into contact. Otherwise the whole row
+  // converges on a single point before the first ranks even meet.
+  const f = S.fwd[r.side];
+  const hx = e.hx - tgt.x, hy = e.hy - tgt.y;
+  const lateral = clamp(hy * f[0] - hx * f[1], -1.5, 1.5);
+  const lead = (tgt.x - r.x) * f[0] + (tgt.y - r.y) * f[1];
+  const lane = lateral * clamp((lead - 1.3) / 2.4, 0, 0.82);
+  const mv = moveTo(S, r, tgt.x - lane * f[1], tgt.y + lane * f[0], cohesion(S, r, d));
   r.state = mv > 0 ? 'advancing' : 'holding';
 }
 
@@ -283,7 +311,11 @@ function pickCavTarget(S: Ctx, r: Regiment): Regiment | null {
     const d = dist(r, o);
     if (d > 10) continue;
     let v = TARGET_VALUE[o.kind] ?? 1;
-    if (isRouting(o)) v = Math.max(v, 1.8) * 1.3;
+    if (isRouting(o)) {
+      const ahead = aheadInPursuit(S, r, o, d);
+      if (ahead >= 2) continue;
+      v = Math.max(v, 1.8) * 1.3 / (1 + 0.85 * ahead);
+    }
     // approach angle: where would we hit it from
     const ang = bearingClass(r, o);
     if (r.age) {
@@ -295,7 +327,7 @@ function pickCavTarget(S: Ctx, r: Regiment): Regiment | null {
     } else if (o.kind === 'spearmen' || o.kind === 'guard') v *= ang === 0 ? 0.5 : ang === 1 ? 2.2 : 3.2;
     else v *= ang === 0 ? 1 : ang === 1 ? 1.6 : 2.2;
     if (S.cons.get(o)?.some((x) => x.o.side === r.side && !isRouting(x.o))) v *= 1.25;
-    if (o === cur) v *= 1.2;
+    if (o === cur) v *= reviewing(S.b, r) ? 1.2 : 1.7;
     const sc = (v * Math.sqrt(o.men + 20)) / (1 + d * 0.28);
     if (sc > bs) {
       bs = sc;
@@ -370,7 +402,10 @@ function aiCav(S: Ctx, r: Regiment, e: RegExt): void {
     }
   }
   // strike
-  const tgt = pickCavTarget(S, r);
+  // On a wide field the last mobile groups can end up outside each other's
+  // local search radius. Regroup on a live opponent instead of waiting for the time limit.
+  const tgt = pickCavTarget(S, r) ?? (be.decidedWinner < 0 && b.step >= T.DEPLOY_STEPS + 14
+    ? nearestEnemy(S, r, o => !isRouting(o) && !isFlier(o))?.o : null);
   if (!tgt) {
     r.state = 'holding';
     r.targetId = null;
@@ -497,7 +532,7 @@ function computeContacts(S: Ctx): void {
       // cheap reject
       if (Math.abs(a.x - o.x) > 2.9 || Math.abs(a.y - o.y) > 2.9) continue;
       const c = contactOf(a, o);
-      if (!c) continue;
+      if (!c || !dryPath(S.w, a.x, a.y, o.x, o.y)) continue;
       let la = S.cons.get(a);
       if (!la) S.cons.set(a, (la = []));
       la.push({ o, c, ov: c.ovA });
@@ -546,9 +581,8 @@ function resolveMelee(S: Ctx): void {
         }
       }
       // cavalry impact
-      if (a.state === 'charging' && ea.chargeLeft === 0 && a.targetId === t.id) {
+      if (ea.chargeLeft === 3 && a.targetId === t.id) {
         const kt = statsOf(t);
-        ea.chargeLeft = 3;
         // being overrun by machines from a later age is its own kind of terror
         let hit = (4 + statsOf(a).charge * 3.2) * ageEdge(a.age ?? 0, t.age ?? 0);
         if (cls === 0 && kt.antiCav > 0) {
@@ -625,7 +659,10 @@ function resolveMissiles(S: Ctx): void {
     S.missHit.add(t);
     if (k.shock > 0) shellShock(S, r, t, kills, acc, e);
     e.ammo--;
-    b.volleys.push({ fromX: r.x, fromY: r.y, toX: t.x, toY: t.y, step: b.step, count: Math.max(1, Math.round(arrowsIn(r) * k.perMan)), proj: k.proj });
+    b.volleys.push({
+      fromId: r.id, toId: t.id, fromX: r.x, fromY: r.y, toX: t.x, toY: t.y,
+      step: b.step, count: Math.max(1, Math.round(arrowsIn(r) * k.perMan)), proj: k.proj,
+    });
     r.fatigue = Math.min(100, r.fatigue + 0.05);
   }
   const keep = S.ranged ? T.VOLLEYS_KEPT_FIRE : T.VOLLEYS_KEPT;
@@ -712,8 +749,9 @@ function updateMorale(S: Ctx): void {
     const fl = S.flank.get(r) ?? 0;
     if (fl > 0) {
       dm -= meleeMoraleHit(fl);
-      e.flankedSteps++;
-      e.flankFrom = S.flankBy.get(r)?.id ?? -1;
+      const from = S.flankBy.get(r)?.id ?? -1;
+      e.flankedSteps = e.flankFrom === from ? e.flankedSteps + 1 : 1;
+      e.flankFrom = from;
     } else e.flankedSteps = Math.max(0, e.flankedSteps - 1);
     dm += S.shock.get(r) ?? 0;
     // cascading panic: routers close by
@@ -733,6 +771,14 @@ function updateMorale(S: Ctx): void {
       else if (modern) dm += T.FIRE_DISCIPLINE;
     }
     if (r.fatigue > 70) dm -= 0.18;
+    // An isolated remnant should not regain full morale just by circling the field forever.
+    if (b.step > 84 && be.decidedWinner < 0) {
+      const strain = Math.min(1, (b.step - 84) / 40);
+      const absent = 1 - menOf[r.side] / Math.max(1, b.sides[r.side].startMen);
+      dm -= strain * (0.28 + Math.max(0, absent) * 1.35);
+    }
+    // Experience makes losses a little easier to absorb without making veterans unbreakable.
+    if (dm < 0) dm *= clamp(1 - (e.q - 1) * 0.18, 0.84, 1.1);
     r.morale = clamp(r.morale + dm, 0, 100);
     const brk = k.breakAt - (r.hasGeneral ? 4 : 0) - (e.wall ? 4 : 0);
     if (r.morale < brk) breakReg(S, r, e);
@@ -761,7 +807,8 @@ function updateMorale(S: Ctx): void {
     }
     r.fatigue = clamp(r.fatigue + df, 0, 100);
   }
-  // rally
+  // After a side has withdrawn its survivors cannot rejoin a finished contest.
+  if (be.decidedWinner >= 0) return;
   for (const r of S.live) {
     if (!isRouting(r) || r.state === 'gone') continue;
     const e = rext(be, r);
@@ -774,49 +821,6 @@ function updateMorale(S: Ctx): void {
       r.state = 'holding';
       r.fatigue = Math.min(r.fatigue, 70);
       e.stuck = 0;
-    }
-  }
-  void b;
-}
-
-function separateFriends(S: Ctx): void {
-  const { w, b } = S;
-  for (let s = 0; s < 2; s++) {
-    const list = S.bySide[s].filter((r) => live(r) && !isRouting(r));
-    for (let i = 0; i < list.length; i++) {
-      for (let j = i + 1; j < list.length; j++) {
-        const a = list[i];
-        const c = list[j];
-        const ea = rext(S.be, a);
-        const ec = rext(S.be, c);
-        if (ea.role === 'screen' || ec.role === 'screen' || ea.role === 'kite' || ec.role === 'kite') continue;
-        if (S.ranged && isFlier(a) !== isFlier(c)) continue;
-        const n = overlapNorm(a, c);
-        if (n >= 0.85) continue;
-        let dx = c.x - a.x;
-        let dy = c.y - a.y;
-        let d = Math.hypot(dx, dy);
-        if (d < 1e-4) {
-          dx = Math.cos(a.id);
-          dy = Math.sin(a.id);
-          d = 1;
-        }
-        const push = (0.85 - n) * 0.35 * Math.min(a.frontage, c.frontage, 1.2);
-        // the one in melee stands; the other yields
-        const aFix = inMelee(S, a);
-        const cFix = inMelee(S, c);
-        const wa = aFix && !cFix ? 0 : cFix && !aFix ? 1.6 : 0.8;
-        const wc = cFix && !aFix ? 0 : aFix && !cFix ? 1.6 : 0.8;
-        for (const [r, sgn, wt] of [[a, -1, wa], [c, 1, wc]] as const) {
-          if (wt === 0) continue;
-          const nx = r.x + (dx / d) * push * sgn * wt;
-          const ny = r.y + (dy / d) * push * sgn * wt;
-          if (standable(w, b, nx, ny)) {
-            r.x = nx;
-            r.y = ny;
-          }
-        }
-      }
     }
   }
 }
@@ -950,9 +954,11 @@ export function stepBattle(world: World, b: Battle, be: BattleExt, rng: Rng): St
             break;
         }
     }
-    separateFriends(S);
+    const bodies = formationBodies(S);
+    separateFormations(S, bodies);
     computeContacts(S);
     // states from contact
+    let turned = false;
     for (const r of S.live) {
       if (!live(r) || isRouting(r)) continue;
       const e = rext(be, r);
@@ -961,22 +967,41 @@ export function stepBattle(world: World, b: Battle, be: BattleExt, rng: Rng): St
       if (steady.length) {
         // primary target: widest overlap, unless flanked long enough to turn
         let best = steady[0];
-        for (const x of steady) if (x.ov > best.ov) best = x;
+        let score = -Infinity;
+        for (const x of steady) {
+          const previous = x.o.id === r.targetId;
+          const value = x.ov - Math.max(0, x.c.gap) * 0.5 + (previous ? 0.56 : 0);
+          if (value > score) {
+            best = x;
+            score = value;
+          }
+        }
         if (e.flankedSteps >= 3 && e.flankFrom >= 0) {
           const f = steady.find((x) => x.o.id === e.flankFrom);
           if (f) best = f;
         }
+        if (steady.length > 1 && best.o.id !== r.targetId && !reviewing(b, r)) {
+          const current = steady.find(x => x.o.id === r.targetId);
+          if (current) best = current;
+        }
+        // Latch impact before changing state. Resolution used to look for a charge
+        // after every contacting formation had already been switched to melee.
+        if (r.state === 'charging' && e.chargeLeft === 0 && e.moved === b.step && statsOf(r).charge > 0) e.chargeLeft = 3;
         r.state = 'melee';
         r.targetId = best.o.id;
-        r.facing = turnToward(r.facing, Math.atan2(best.o.y - r.y, best.o.x - r.x), 0.5);
+        const angle = turnToward(r.facing, Math.atan2(best.o.y - r.y, best.o.x - r.x), 0.34);
+        if (!turned && Math.abs(wrapAngle(angle - r.facing)) > 0.1) turned = true;
+        r.facing = angle;
         be.lastMelee = b.step;
       } else if (cs.length) {
         if (r.state !== 'charging') r.state = 'pursuing';
-        r.targetId = cs[0].o.id;
+        if (!cs.some(x => x.o.id === r.targetId)) r.targetId = cs[0].o.id;
       } else if (r.state === 'melee') r.state = 'holding';
     }
     resolveMelee(S);
     resolveMissiles(S);
+    // Pivoting a wide formation can drive one end into a neighbouring rank.
+    if (turned) separateFormations(S, bodies, true);
     applyDamage(S);
     updateMorale(S);
     if (S.ranged) {
@@ -997,6 +1022,10 @@ export function stepBattle(world: World, b: Battle, be: BattleExt, rng: Rng): St
       // a firefight is the main engagement even before anyone closes
       const fought = S.ranged && asm2.men[0] + asm2.men[1] < 0.93 * (b.sides[0].startMen + b.sides[1].startMen);
       if (pairs >= 2 || fought) b.phase = 'clash';
+    }
+    if (b.phase === 'rout' && be.decidedWinner < 0 && b.step - be.routAt >= 5 &&
+        asm2.steady[0] > 0.7 * asm2.men[0] && asm2.steady[1] > 0.7 * asm2.men[1]) {
+      b.phase = 'clash';
     }
     if (b.phase === 'clash' || b.phase === 'skirmish') {
       for (let s = 0; s < 2; s++) {

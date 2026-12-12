@@ -4,18 +4,41 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="./assets/icon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#12212e" />
     <title>Worldstruct</title>
     <style>
       html, body { margin: 0; height: 100%; background: #0b0d14; overflow: hidden; }
       #app { position: fixed; inset: 0; }
       #viewport { position: absolute; inset: 0; }
       #ui { position: absolute; inset: 0; pointer-events: none; }
+      #loading:not([hidden]) {
+        position: absolute; inset: 0; z-index: 1000; display: flex; flex-direction: column;
+        align-items: center; justify-content: center; gap: 14px; background: #12212e;
+        color: #f5ebce; font: 16px 'Pixelify Sans', monospace; text-align: center;
+      }
+      #loading img { width: min(128px, 30vh); image-rendering: pixelated; }
+      #loading strong { font: bold clamp(22px, 5vw, 30px) Silkscreen, monospace; color: #ffcc74; text-shadow: 0 3px #08131e; }
+      #loading-text { width: min(360px, 88vw); }
+      #loading-track { width: 204px; height: 8px; padding: 2px; background: #0b1522; border: 1px solid #45616f; }
+      #loading-track::after { content: ''; display: block; width: 25%; height: 100%; background: #68c6bd; animation: loading 1.6s steps(12) infinite alternate; }
+      @keyframes loading { to { transform: translateX(300%); } }
+      @media (prefers-reduced-motion: reduce) { #loading-track::after { animation: none; width: 100%; } }
+      #loading button { padding: 8px 16px; border: 2px solid #526d78; background: #213746; color: #fff2d4; font: inherit; cursor: pointer; }
+      #loading button:hover, #loading button:focus-visible { color: #ffcc74; border-color: currentColor; }
     </style>
   </head>
   <body>
     <div id="app">
       <div id="viewport"></div>
       <div id="ui"></div>
+      <div id="loading">
+        <img src="./assets/icon.svg" alt="" />
+        <strong>Worldstruct</strong>
+        <div id="loading-track" aria-hidden="true"></div>
+        <div id="loading-text" role="status">Shaping the land…</div>
+        <button id="loading-action" hidden>Start now</button>
+        <noscript>Enable JavaScript to play Worldstruct.</noscript>
+      </div>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>

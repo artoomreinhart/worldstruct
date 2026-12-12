@@ -61,7 +61,7 @@ const NET_RIVAL = 0.7; // a rival pressure cancels this much of a faith's own
 export function pressureStep(rt: Rt, s: Settlement): void {
   const { world } = rt;
   if (!s.religions) return;
-  const keys = Object.keys(s.religions);
+  const keys = Object.keys(s.religions).map(Number);
   if (keys.length === 0) return;
   const realm = world.realms.get(s.realmId);
   const press = new Map<Id, number>();
@@ -101,7 +101,7 @@ export function pressureStep(rt: Rt, s: Settlement): void {
   // holy sites here
   if (s.isHolySiteOf?.length) for (const h of s.isHolySiteOf) add(h, HOLY_SITE_PRESSURE);
   // young splinters drift back to the mother faith unless a state holds them up
-  for (const k in s.religions) {
+  for (const k of keys) {
     const sh = s.religions[k];
     if (sh < 0.02) continue;
     const c = world.religions.get(+k);
@@ -138,9 +138,9 @@ export function pressureStep(rt: Rt, s: Settlement): void {
     // average resistance of everyone else
     let rs = 0;
     let rw = 0;
-    for (const k in s.religions) {
-      if (+k === g) continue;
-      rs += s.religions[k] * resistOf(rt, +k);
+    for (const k of keys) {
+      if (k === g) continue;
+      rs += s.religions[k] * resistOf(rt, k);
       rw += s.religions[k];
     }
     let res = rw > 0 ? rs / rw : 1;
@@ -505,11 +505,7 @@ export function yearlyReligion(rt: Rt): void {
 // ---------------------------------------------------------------------------
 
 export function dailyReligion(rt: Rt): void {
-  const { world } = rt;
-  const tick = world.tick;
-  for (const s of world.settlements.values()) {
-    if ((tick + s.id) % DAYS_PER_MONTH === 0) pressureStep(rt, s);
-  }
+  for (const s of rt.ctx.settlementsDue()) pressureStep(rt, s);
   updateUnits(rt);
 }
 

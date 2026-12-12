@@ -50,7 +50,7 @@ export interface Toasts {
 }
 
 export function createToasts(hud: Hud): Toasts {
-  const box = h('div', { class: 'ws-toasts' });
+  const box = h('div', { class: 'ws-toasts', attrs: { 'aria-live': 'polite', 'aria-relevant': 'additions' } });
   hud.root.appendChild(box);
   const timers = new Set<number>();
   hud.onDispose(() => {

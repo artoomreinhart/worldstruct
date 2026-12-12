@@ -219,4 +219,41 @@ describe('converting an Arnis world', () => {
     // the ground takes the colour of its blocks
     expect(place.groundColor(30 * 64 + 10)[0]).toBeLessThan(place.groundColor(10 * 64 + 10)[1]); // concrete is greyer than grass is green
   });
+
+  it('reads an aerial photo for driveways and roof colours', async () => {
+    const { meta, chunks } = miniWorld();
+    let asked: unknown = null;
+    const t = await convertArnisChunks(meta, [chunks], {
+      photo: async (bounds, w, h) => {
+        asked = [bounds, w, h];
+        const rgb = new Uint8Array(w * h * 3);
+        for (let i = 0; i < w * h; i++) rgb.set([70, 120, 50], i * 3); // lawn everywhere...
+        for (let z = 50; z < 56; z++) for (let x = 20; x < 30; x++) rgb.set([205, 203, 196], (z * w + x) * 3); // ...a concrete pad...
+        rgb.set([205, 203, 196], (10 * w + 40) * 3); // ...one stray bright pixel...
+        for (let z = 20; z < 24; z++) for (let x = 20; x < 24; x++) rgb.set([150, 152, 158], (z * w + x) * 3); // ...and a grey roof on the house
+        return rgb;
+      },
+    });
+    expect(asked).toEqual([{ west: 8, north: 50.0006, east: 8.0009, south: 50 }, 64, 64]);
+    const world = createEmptyWorld(1, t.width, t.rows);
+    world.height.set(t.elevation);
+    world.structure.set(t.structure!);
+    world.flora.set(t.flora!);
+    world.ext.voxels = t.voxels;
+    const place = createVoxelPlace(world)!;
+    const grass = place.groundColor(45 * 64 + 45);
+    expect(grass[1]).toBeGreaterThan(grass[0] * 1.3); // lawn stays the game's grass
+    const pad = place.groundColor(52 * 64 + 25);
+    expect(Math.abs(pad[0] - pad[1])).toBeLessThan(0.05); // the pad is grey...
+    expect(pad[0]).toBeGreaterThan(0.75); // ...and light
+    const stray = place.groundColor(10 * 64 + 40);
+    expect(stray[1]).toBeGreaterThan(stray[0] * 1.3); // a lone bright pixel is not a driveway
+    // the roof: top faces in the photo's grey, walls still brick
+    const tops: number[][] = [];
+    const sides: number[][] = [];
+    place.build({ quadLin: (...a) => void (a[13] > 0.5 ? tops : sides).push([a[15], a[16], a[17]]) }, 1, 1);
+    expect(tops.length).toBe(16);
+    for (const c of tops) expect(Math.abs(c[0] - c[2])).toBeLessThan(0.08); // grey, where brick is three times redder than blue
+    expect(sides.some((c) => c[0] > c[2] * 1.5)).toBe(true);
+  });
 });

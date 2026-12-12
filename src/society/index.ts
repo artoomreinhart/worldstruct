@@ -67,14 +67,11 @@ export function install(ctx: Ctx): void {
 
   ctx.addSystem({
     id: 'society',
-    daily(w) {
+    daily() {
       S.ensureIndex();
       stepUnits(S);
       processRoadJob(S);
-      const tick = w.tick;
-      for (const s of w.settlements.values()) {
-        if ((tick + s.id) % 30 === 0) monthlySettlement(S, s);
-      }
+      for (const s of ctx.settlementsDue()) monthlySettlement(S, s);
     },
     monthly() {
       checkGreatPestilence(S);

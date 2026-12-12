@@ -1,5 +1,6 @@
 // Characters module: CK-style people, dynasties, life cycle, marriage, relationships, schemes, personal events.
 
+import { DAYS_PER_MONTH } from '../core/constants';
 import type { CharactersApi, Ctx } from '../core/api';
 import {
   addBio,
@@ -43,7 +44,8 @@ export function install(ctx: Ctx): void {
     living: new Set(),
     seenSize: -1,
     courtCache: new Map(),
-    courtTick: -1,
+    monthly: Array.from({ length: DAYS_PER_MONTH }, () => new Set()),
+    relationKeys: new WeakMap(),
     courtDirty: true,
     persCache: new Map(),
     opCache: new Map(),
@@ -98,8 +100,8 @@ export function install(ctx: Ctx): void {
     daily(w) {
       syncLiving(m);
       const tick = w.tick;
-      const due: number[] = [];
-      for (const id of m.living) if ((tick + id) % 30 === 0) due.push(id);
+      // Snapshot before births and deaths can mutate today's roster.
+      const due = Array.from(m.monthly[(DAYS_PER_MONTH - tick % DAYS_PER_MONTH) % DAYS_PER_MONTH]);
       for (const id of due) {
         const c = w.characters.get(id);
         if (!c || c.deathTick !== null) continue;

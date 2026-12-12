@@ -11,22 +11,22 @@
 
 :root {
   /* surfaces */
-  --ws-bg: #12141d;
-  --ws-panel: #1b1f2e;
-  --ws-panel-2: #242a3d;
-  --ws-panel-3: #2f3750;
-  --ws-edge-light: #4a5578;
-  --ws-edge-dark: #080a10;
+  --ws-bg: #101b25;
+  --ws-panel: #172937;
+  --ws-panel-2: #233b49;
+  --ws-panel-3: #2d4c5a;
+  --ws-edge-light: #506c78;
+  --ws-edge-dark: #0a141e;
   /* ink */
-  --ws-text: #ebe4cf;
-  --ws-text-dim: #a39f8f;
-  --ws-text-faint: #6f6e68;
+  --ws-text: #f5ebce;
+  --ws-text-dim: #adbfbe;
+  --ws-text-faint: #8ca1a5;
   /* accents */
-  --ws-gold: #e8c170;
-  --ws-gold-dark: #a8742f;
+  --ws-gold: #ffcc74;
+  --ws-gold-dark: #93602e;
   --ws-good: #7fc96b;
   --ws-bad: #e0604f;
-  --ws-divine: #8fd3ff;
+  --ws-divine: #88def1;
   --ws-war: #d9573f;
   --ws-faith: #c69cf0;
   --ws-culture: #f0a35a;
@@ -36,7 +36,7 @@
   --ws-font-body: 'Pixelify Sans', 'Trebuchet MS', sans-serif;
   /* metrics */
   --ws-px: 2px; /* one "art pixel" of UI border */
-  --ws-topbar-h: 40px;
+  --ws-topbar-h: 64px;
 }
 
 .ws-root {
@@ -47,7 +47,7 @@
   font-size: 15px;
   line-height: 1.25;
   color: var(--ws-text);
-  -webkit-font-smoothing: none;
+  -webkit-font-smoothing: auto;
   user-select: none;
 }
 .ws-root *,

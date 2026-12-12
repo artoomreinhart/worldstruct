@@ -57,6 +57,7 @@ export interface UiShell {
   tooltip(el: HTMLElement, content: string | (() => string | HTMLElement)): void;
   /** Watch mode for tactical battles (optional: absent in the panels dev harness). */
   watchBattle?(id: Id): void;
+  followRegiment?(id: Id): void;
   /** Leave watch mode (also dismisses a result card). */
   stopWatching?(): void;
   /** Battle currently being watched, or null. */

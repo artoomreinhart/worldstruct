@@ -1,5 +1,6 @@
 // Private persistent state of tactical battles (world.ext.military.tac). Plain data only.
 
+import type { Waypoint } from './route';
 import type { ArmyState, Battle, Id, Regiment, World } from '../../core/types';
 
 export type Plan = 'advance' | 'hold' | 'envelop' | 'kite';
@@ -25,6 +26,8 @@ export interface RegExt {
   /** Garrison regiment fighting behind walls. */
   wall: boolean;
   stuck: number;
+  /** Short-lived detour around impassable ground. */
+  detour?: Waypoint;
   /** Men at the start of the current step. */
   lastMen: number;
   meleeSteps: number;

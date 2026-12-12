@@ -80,7 +80,7 @@ function worldIn(dir: string): string | null {
 let busy: Promise<unknown> = Promise.resolve();
 
 async function generate(lat: number, lon: number, size: number, scale: number): Promise<{ id: string; meta: unknown; regions: string[] }> {
-  const id = `${lat.toFixed(5)}_${lon.toFixed(5)}_${size}_${scale}`.replace(/-/g, 'm');
+  const id = `${lat.toFixed(5)}_${lon.toFixed(5)}_${size}_${scale}_L2`.replace(/-/g, 'm');
   const dir = join(WORLDS, id);
   let world = worldIn(dir);
   if (!world) {
@@ -89,7 +89,11 @@ async function generate(lat: number, lon: number, size: number, scale: number): 
     const dLat = metres / 2 / 111_320;
     const dLon = dLat / Math.cos((lat * Math.PI) / 180);
     const bbox = `${lat - dLat},${lon - dLon},${lat + dLat},${lon + dLon}`;
-    const args = ['--bbox', bbox, '--output-dir', dir, '--scale', String(scale), '--map-item', 'false'];
+    // Where a region publishes airborne laser scans (much of the USA and western Europe), Arnis measures
+    // building heights, roof shapes, trees and gardens from them instead of guessing. The cap keeps a
+    // large area from downloading gigabytes; past it Arnis carries on without the scans. (Its garden
+    // detail is left off: on country plots it reads bare ground as paving and greys out whole yards.)
+    const args = ['--bbox', bbox, '--output-dir', dir, '--scale', String(scale), '--map-item', 'false', '--lidar', 'true', '--lidar-max-mb', '400', '--garden-detail', 'false'];
     rmSync(dir, { recursive: true, force: true });
     mkdirSync(dir, { recursive: true });
     console.log(`[arnis] generating ${bbox} at ${scale} blocks/m`);

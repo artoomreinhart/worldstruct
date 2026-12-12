@@ -206,6 +206,9 @@ export function installFakeBattle(ctx: Ctx, shell: Pick<UiShell, 'watchBattle'>)
     // distance of each side's front line from the centre, along the axis
     const D = t < T_SKIRMISH ? lerp(11, 9, t / T_SKIRMISH) : t < T_CLASH ? lerp(9, 4.5, smooth((t - T_SKIRMISH) / (T_CLASH - T_SKIRMISH))) : lerp(4.5, 0.9, smooth((t - T_CLASH) / 5));
     const phase: Battle['phase'] = t < T_SKIRMISH ? 'deploy' : t < T_CLASH ? 'skirmish' : t < T_ROUT ? 'clash' : t < T_OVER ? 'rout' : 'over';
+    // This fixture is advanced here and has no tactical store. A world tick can
+    // otherwise flag it as an orphan and immediately display a spurious draw.
+    if (!ended) battle.endTick = null;
     battle.phase = phase;
     battle.step = Math.floor(t * BATTLE_STEPS_PER_DAY);
     const dmg = smooth((t - 12) / 40);

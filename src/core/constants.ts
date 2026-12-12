@@ -140,12 +140,13 @@ export type ProjectileKind = (typeof PROJECTILE_KINDS)[number];
 
 /** Tactical battles advance this many sub-steps per tick (day). */
 export const BATTLE_STEPS_PER_DAY = 6;
+/** Step zero is deployment. The first six completed steps belong to day one. */
+export const battleDay = (step: number): number => Math.max(1, Math.ceil(step / BATTLE_STEPS_PER_DAY));
 /** Ticks per second while the player is watching a battle in slow motion. */
 export const WATCH_TPS = 0.75;
 
 /**
- * Simulation speeds in ticks (days) per real second; index 0 = paused. The last one is "as fast as this
- * machine can simulate". Speeds above 150 give the simulation a larger share of each frame, so the
- * picture updates less smoothly.
+ * Campaign days per second, indexed by keyboard shortcut. Keep the usual
+ * 1–7 shortcuts (7 is uncapped) and offer the sandbox rates on 8 and 9.
  */
-export const SPEEDS = [0, 3, 12, 45, 150, 360, 1080, Infinity] as const;
+export const SPEEDS = [0, 3, 12, 45, 150, 360, 1080, Infinity, WATCH_TPS, WATCH_TPS / 2] as const;

@@ -87,7 +87,8 @@ export function monthlySettlement(S: Soc, s: Settlement): void {
     cm = s.ext.cm = { t: tick, c: domC, r: domR, v };
   }
   const slow = cm.v;
-  const M = (key: ModKey): number => (slow[key] ?? 0) + modSum(s.mods, key, tick) + (realm ? modSum(realm.mods, key, tick) : 0);
+  const M = (key: ModKey): number => (slow[key] ?? 0) + (s.mods.length ? modSum(s.mods, key, tick) : 0) +
+    (realm?.mods.length ? modSum(realm.mods, key, tick) : 0);
 
   // ---- tile scan: food, housing, resource wealth, flooding, ruins, lumbering ----
   let foodRaw = 0;
@@ -199,7 +200,7 @@ export function monthlySettlement(S: Soc, s: Settlement): void {
   // from the pools around it in proportion to its weight there, so towns live off their hinterland.
   const exported = exportShare(era);
   s.ext.pull = cityPull(era);
-  const near = S.nearSettlements(s.x, s.y, POOL_RADIUS);
+  const near = S.foodPool(s, POOL_RADIUS);
   const myWeight = computeWeight(s);
   s.ext.pw = myWeight;
   let att = 0;

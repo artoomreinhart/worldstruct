@@ -39,5 +39,7 @@ export interface StructureArgs {
   variant: number;
   /** Tech age; 0 for classic generators, 1..5 inside models/eras/. */
   age?: number;
+  /** Pre-industrial era 0..5. Omitted for the traditional architecture-kit preview. */
+  era?: number;
 }
 export type Gen = (b: VoxelBuilder, a: StructureArgs) => void;

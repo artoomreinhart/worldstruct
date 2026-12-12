@@ -266,5 +266,5 @@ export function field(b: VoxelBuilder, x: number, z: number, w: number, d: numbe
   for (let i = 0; i * 2 + 1 < d; i++) b.box(x, 0, z + i * 2, w, 1, 1, i % 2 ? c2 : c1);
 }
 
-export const CROPS: [number, number][] = [[0xe0bc4a, 0xc79a30], [0x68b848, 0x4a983a], [0xb85a8a, 0x944470]];
+export const CROPS: [number, number][] = [[0xeebc54, 0xc48939], [0x91b94e, 0x4c8a4a], [0xb87944, 0x964d31]];
 export const FLEECE = [0xf2efe6, 0xe8dcc0, 0xcfc8bc];

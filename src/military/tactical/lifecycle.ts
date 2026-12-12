@@ -576,6 +576,7 @@ function decide(m: Mil, b: Battle, be: BattleExt): void {
   const collapsed = (s: 0 | 1): boolean => {
     if (asm.steadyRegs[s] === 0) return true;
     if (asm.steady[s] < 0.15 * startM[s]) return true;
+    if (b.step >= 84 && asm.steady[s] < 0.3 * startM[s] && asm.steady[s] < 0.58 * asm.steady[1 - s]) return true;
     if (b.regiments.some((r) => (r.age ?? 0) > 0)) {
       // under modern fire a battered army breaks off as a whole, and aircraft alone cannot hold a field
       if (asm.steady[s] < 0.39 * startM[s] && asm.steady[s] < 0.75 * asm.steady[1 - s]) return true;
@@ -595,6 +596,15 @@ function decide(m: Mil, b: Battle, be: BattleExt): void {
       be.decidedWinner = w;
       be.decided = b.step;
       if (b.phase !== 'over') b.phase = 'rout';
+      be.routAt = b.step;
+      // The decision used to affect only bookkeeping. All remaining losing groups now
+      // actually leave the field, including reserves that never reached the main line.
+      for (const r of b.regiments) {
+        if (r.side === w || r.men <= 0 || r.state === 'gone' || r.state === 'routing') continue;
+        r.state = 'routing';
+        r.targetId = null;
+        rext(be, r).routSteps = 0;
+      }
       if (liveCount(b, (1 - w) as 0 | 1) === 0) finishBattle(m, b, be, w);
       return;
     }
@@ -645,6 +655,7 @@ function runSteps(m: Mil, b: Battle, be: BattleExt): void {
     for (const ev of res.generalFell) generalFell(m, b, be, ev);
     if (res.generalFell.length) refreshSides(m, b, be);
     if (b.step >= T.DEPLOY_STEPS) decide(m, b, be);
+    if (ctx.renderer) ctx.events.emit('battleStep', b);
     if (stepObserver) stepObserver(b);
   }
 }
@@ -709,6 +720,7 @@ export function abortBattle(m: Mil, b: Battle): void {
   for (const r of b.regiments) if (r.state !== 'gone') r.state = 'holding';
   releaseAll(m, b, null);
   if (be) refreshSides(m, b, be);
+  if (m.ctx.renderer) m.ctx.events.emit('battleStep', b);
 }
 
 /** Abort every active battle of a war (called when the war ends). */

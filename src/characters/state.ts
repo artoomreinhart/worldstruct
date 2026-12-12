@@ -1,5 +1,6 @@
 // Module-private runtime context. Caches here are rebuilt on 'worldReady'; persistent data is in world.ext.characters.
 
+import { DAYS_PER_MONTH } from '../core/constants';
 import type { CharactersApi, Ctx } from '../core/api';
 import type { Rng } from '../core/rng';
 import type { Character, Id, Personality, Realm, World } from '../core/types';
@@ -29,7 +30,8 @@ export interface M {
   /** world.characters.size when caches were last in sync. */
   seenSize: number;
   courtCache: Map<Id, Character[]>;
-  courtTick: number;
+  monthly: Set<Id>[];
+  relationKeys: WeakMap<Character, number[]>;
   courtDirty: boolean;
   persCache: Map<Id, { sig: string; p: Personality }>;
   opCache: Map<number, number>;
@@ -82,9 +84,23 @@ export function syncLiving(m: M): void {
   rebuildLiving(m);
 }
 
+export function trackLiving(m: M, id: Id): void {
+  m.living.add(id);
+  m.monthly[id % DAYS_PER_MONTH].add(id);
+  invalidateCourts(m);
+}
+
+export function untrackLiving(m: M, id: Id): void {
+  m.living.delete(id);
+  m.monthly[id % DAYS_PER_MONTH].delete(id);
+  invalidateCourts(m);
+}
+
 export function rebuildLiving(m: M): void {
   m.living.clear();
-  for (const c of m.world.characters.values()) if (c.deathTick === null) m.living.add(c.id);
+  for (const due of m.monthly) due.clear();
+  m.relationKeys = new WeakMap();
+  for (const c of m.world.characters.values()) if (c.deathTick === null) trackLiving(m, c.id);
   m.seenSize = m.world.characters.size;
   m.courtDirty = true;
 }

@@ -7,8 +7,11 @@ import { disc } from './shapes';
 import { bear as _bear, deer, horse } from './animals';
 
 const TRUNK = 0x6b4a2a, TRUNK2 = 0x5a3d22;
-const OAK: [number, number, number] = [0x2f6a2c, 0x4a9a38, 0x6dc24c];
-const PINE: [number, number, number] = [0x25603a, 0x34804a, 0x4ea25e];
+const OAKS: [number, number, number][] = [
+  [0x205b3e, 0x348052, 0x75b24d], [0x3e6b35, 0x76a339, 0xa7c950],
+  [0x175345, 0x2b7b56, 0x5baa54], [0x306034, 0x5a9c47, 0x8dc242],
+];
+const PINE: [number, number, number] = [0x17473f, 0x2a7157, 0x519651];
 
 /** Stacked discs; layers = radii bottom->top, each `lh` high. Colours: dark underside, mid, light top. */
 function canopy(b: VoxelBuilder, cx: number, cz: number, y: number, layers: number[], cols: [number, number, number], lh = 1, rnd?: () => number): number {
@@ -31,18 +34,23 @@ function canopy(b: VoxelBuilder, cx: number, cz: number, y: number, layers: numb
 
 const tree_oak: Gen = (b, { variant }) => {
   const r = mulberry(41 + variant);
+  const OAK = OAKS[variant % 4];
   switch (variant % 4) {
     case 0:
       b.box(-1, 0, -1, 2, 5, 2, TRUNK); b.box(-1, 0, -1, 1, 5, 1, TRUNK2);
-      canopy(b, 0, 0, 4, [3, 4, 4, 4, 3, 2], OAK, 1, r);
+      canopy(b, 0, 0, 4, [3, 4, 4, 3, 2], OAK, 1, r);
+      b.box(-3, 7, -2, 4, 3, 4, OAK[2]);
+      b.box(1, 5, 2, 3, 3, 3, OAK[1]);
       break;
     case 1:
       b.box(-1, 0, -1, 2, 4, 2, TRUNK);
-      canopy(b, 0, 0, 3, [4, 5, 5, 4, 2], OAK, 1, r);
+      canopy(b, 0, 0, 3, [4, 5, 4, 3], OAK, 1, r);
+      b.box(-1, 6, -4, 4, 2, 4, OAK[2]);
+      b.box(-4, 5, 1, 3, 2, 3, OAK[2]);
       break;
     case 2:
       b.box(-1, 0, -1, 2, 7, 2, TRUNK);
-      canopy(b, 0, 0, 6, [2, 3, 3, 3, 3, 2, 1], OAK, 1, r);
+      canopy(b, 0, 0, 5, [2, 3, 3, 2, 1], OAK, 2, r);
       break;
     default:
       b.box(-2, 0, -1, 2, 5, 2, TRUNK); b.box(1, 0, 0, 2, 4, 2, TRUNK2);

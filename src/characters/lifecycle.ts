@@ -164,9 +164,16 @@ export function monthlyChar(m: M, c: Character): void {
 
 function tryConceive(m: M, c: Character, age: number): void {
   const { rng, world } = m;
-  if (c.ext.preg || age < ADULT_AGE || age > 44 || c.spouseIds.length === 0) return;
+  if (m.living.size >= LIVING_BUDGET || c.ext.preg || age < ADULT_AGE || age > 44 || c.spouseIds.length === 0) return;
   if (world.tick - ((c.ext.lastBirth as number | undefined) ?? -1e9) < 18 * DAYS_PER_MONTH) return;
-  const husband = c.spouseIds.map((id) => getLiving(m, id)).find((s) => !!s && s.sex === 'm');
+  let husband: Character | undefined;
+  for (const id of c.spouseIds) {
+    const spouse = getLiving(m, id);
+    if (spouse?.sex === 'm') {
+      husband = spouse;
+      break;
+    }
+  }
   if (!husband) return;
   let livingKids = 0;
   for (const kid of c.childIds) {

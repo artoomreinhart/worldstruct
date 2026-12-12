@@ -197,17 +197,26 @@ export function windows(
   o: { h?: number; step?: number; skipDoor?: boolean; frame?: number } = {},
 ): void {
   const h = o.h ?? 2, step = o.step ?? 5;
+  function pane(side: 'px' | 'pz' | 'nx' | 'nz', plane: number, u: number): void {
+    const out = side === 'pz' || side === 'px' ? 1 : -1;
+    b.decal(side, plane, u, y, 2, h, col);
+    if (h >= 1.5 && w >= 6 && d >= 6) {
+      const glint = (u * 7 + 3 * y + (side === 'px' ? 1 : 0)) % 3 === 0 ? 0xffc06a : 0x8faebb;
+      b.decal(side, plane + out * 0.07, u + 0.26, y + 0.28, 0.76, h - 0.55, glint);
+      b.decal(side, plane + out * 0.06, u - 0.25, y - 0.4, 2.5, 0.4, o.frame ?? 0xc79866);
+    }
+  }
   const nx = Math.max(1, Math.floor((w - 1) / step));
   const nz = Math.max(1, Math.floor((d - 1) / step));
   for (let i = 0; i < nx; i++) {
     const u = x0 + Math.round(((i + 0.5) * w) / nx) - 1;
-    if (!o.skipDoor || nx % 2 === 0 || i !== (nx - 1) / 2) b.decal('pz', z0 + d, u, y, 2, h, col);
-    b.decal('nz', z0, u, y, 2, h, col);
+    if (!o.skipDoor || nx % 2 === 0 || i !== (nx - 1) / 2) pane('pz', z0 + d, u);
+    pane('nz', z0, u);
   }
   for (let i = 0; i < nz; i++) {
     const u = z0 + Math.round(((i + 0.5) * d) / nz) - 1;
-    b.decal('px', x0 + w, u, y, 2, h, col);
-    b.decal('nx', x0, u, y, 2, h, col);
+    pane('px', x0 + w, u);
+    pane('nx', x0, u);
   }
 }
 
@@ -215,6 +224,7 @@ export function windows(
 export function chimney(b: VoxelBuilder, x: number, y: number, z: number, h: number, col = 0x7a7a7a): void {
   b.box(x, y, z, 2, h, 2, col);
   b.box(x, y + h, z, 2, 1, 2, 0x333333);
+  b.smokeAt(x + 1, y + h + 1, z + 1);
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -308,5 +318,5 @@ export function stripsAll(b: VoxelBuilder, x0: number, z0: number, w: number, d:
 export function frontDoor(b: VoxelBuilder, x0: number, z0: number, w: number, d: number, y: number, h: number, col: number, dw = 2, frame?: number): void {
   const u = x0 + Math.floor((w - dw) / 2);
   if (frame !== undefined) b.decal('pz', z0 + d, u - 1, y, dw + 2, h + 1, frame);
-  b.decal('pz', z0 + d, u, y, dw, h, col);
+  b.decal('pz', z0 + d + 0.09, u, y, dw, h, col);
 }
